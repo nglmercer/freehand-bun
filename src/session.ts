@@ -1,0 +1,93 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import {
+  configPath,
+  DEFAULT_CONFIG,
+  DEFAULT_PROMPT,
+  metaPath,
+  promptPath,
+  taskPath,
+  transcriptPath,
+} from "./constants";
+import { makeProvider } from "./providers";
+import { runtime } from "./state";
+import type { JsonObject } from "./types";
+import { repairToolPairs, validTranscript } from "./transcript";
+import {
+  atomicWrite,
+  ensureDirs,
+  readJson,
+  saveMeta,
+  sha256,
+  writeJsonAtomic,
+  writeTranscript,
+} from "./storage";
+
+export function initializeFiles(): void {
+  ensureDirs();
+  if (!fs.existsSync(configPath)) writeJsonAtomic(configPath, DEFAULT_CONFIG);
+  if (!fs.existsSync(promptPath)) atomicWrite(promptPath, DEFAULT_PROMPT);
+
+  let userConfig: JsonObject = {};
+  try {
+    userConfig = readJson(configPath);
+  } catch (error) {
+    throw new Error(`could not parse ${configPath}: ${String(error)}`);
+  }
+  runtime.cfg = { ...DEFAULT_CONFIG, ...userConfig };
+  runtime.provider = makeProvider();
+}
+
+export function initializeTaskAndTranscript(): void {
+  const cliTask = process.argv.slice(2).join(" ").trim();
+  if (cliTask.length > 0) {
+    if (!fs.existsSync(taskPath)) {
+      atomicWrite(taskPath, `${cliTask}\n`);
+    } else if (fs.readFileSync(taskPath, "utf8").trim() !== cliTask) {
+      throw new Error(
+        `${taskPath} already exists with different content; use a new FREEHAND_SESSION or edit the file manually`,
+      );
+    }
+  }
+
+  if (!fs.existsSync(taskPath)) {
+    throw new Error(`missing ${taskPath}; create it or run: freehand <task>`);
+  }
+  const task = fs.readFileSync(taskPath, "utf8").trim();
+  if (!task) throw new Error(`${taskPath} is empty`);
+
+  const hadMeta = fs.existsSync(metaPath);
+  if (hadMeta) {
+    runtime.meta = readJson(metaPath);
+  } else {
+    runtime.meta = {
+      turn: 0,
+      input_tokens: 0,
+      cached_input_tokens: 0,
+      output_tokens: 0,
+      total_tokens: 0,
+      last_context_tokens: 0,
+      cost_usd: 0,
+      status: "running",
+      transcript_sha: "",
+      session_id: randomUUID(),
+      started_at: new Date().toISOString(),
+    };
+  }
+  runtime.meta.session_id ||= randomUUID();
+  runtime.meta.started_at ||= new Date().toISOString();
+
+  if (fs.existsSync(transcriptPath)) {
+    const parsed = readJson(transcriptPath);
+    if (!validTranscript(parsed)) throw new Error(`${transcriptPath} is not a valid transcript`);
+    runtime.items = parsed.items;
+    runtime.meta.transcript_sha = sha256(fs.readFileSync(transcriptPath, "utf8"));
+  } else {
+    runtime.items = [runtime.provider.userMessage(task)];
+    writeTranscript();
+  }
+
+  if (hadMeta) repairToolPairs();
+  writeTranscript();
+  saveMeta();
+}
