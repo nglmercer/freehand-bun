@@ -321,15 +321,6 @@ function filteredEnvironment(policy: JsonObject | null): Record<string, string> 
   return env;
 }
 
-function extractErrorCode(body: string): string | null {
-  try {
-    const parsed = JSON.parse(body);
-    return parsed?.error?.code || parsed?.code || null;
-  } catch {
-    return null;
-  }
-}
-
 function isContextOverflow(status: number, body: string): boolean {
   const lower = body.toLowerCase();
   return (
@@ -339,11 +330,6 @@ function isContextOverflow(status: number, body: string): boolean {
     lower.includes("context window") ||
     lower.includes("maximum context")
   );
-}
-
-function hasNonRetryableCode(body: string): boolean {
-  const code = extractErrorCode(body);
-  return code !== null && NON_RETRYABLE_CODES.has(code);
 }
 
 function backoffSeconds(attempt: number, retryAfter: string | null = null): number {
@@ -998,6 +984,7 @@ async function callModel(): Promise<Digest> {
       if (error instanceof HttpError && error.status === 400 && healingAttempts < 8) {
         if (handleHttp400(error)) {
           healingAttempts += 1;
+          flushHarnessNotes();
           journal("transcript_self_heal", { turn: meta.turn, attempt: healingAttempts });
           logLine("recovered transcript after API HTTP 400; retrying model call");
           continue;
@@ -1119,6 +1106,7 @@ async function runBashTool(args: JsonObject, outputPath: string): Promise<string
   const workdir = path.resolve(String(cfg.workdir || "."));
   const env = filteredEnvironment(cfg.shell_environment_policy);
   const isWindows = process.platform === "win32";
+  // Windows has no guaranteed bash or POSIX process groups; v1 uses cmd /c there and kills only the direct child.
   const spawnArgs = isWindows
     ? ["cmd", "/c", args.command]
     : ["sh", "-c", 'exec bash -lc "$1" 2>&1', "freehand-bash", args.command];
@@ -1463,6 +1451,9 @@ async function main(): Promise<void> {
         saveMeta();
       } catch {}
     }
+    try {
+      atomicWrite(resultPath, `# FreeHand result\n\nStatus: \`error\`\n\n${text}\n`);
+    } catch {}
     journal("error", { error: text });
     console.error(text);
     process.exitCode = 1;
