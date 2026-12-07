@@ -13,7 +13,9 @@ import {
   type JsonObject,
 } from "./types";
 import { backoffSeconds, cloneJson, isContextOverflow, sleepSeconds } from "./utils";
-import { journal, logLine, readJson, writeJsonAtomic } from "./storage";
+import { journal, logLine, readJson, saveMeta, writeTranscript } from "./storage";
+
+const UNPAIRED_RE = /`tool_use` ids were found without `tool_result` blocks|no tool output found for function call|must be followed by tool messages responding to each|number of function response parts|not the same number of function calls and responses/i;
 
 export async function singleModelAttempt(prompt: string): Promise<Digest> {
   const controller = new AbortController();
@@ -125,22 +127,26 @@ export function applyReasoningHealing(): boolean {
 }
 
 export function applyUnpairedToolHealing(): boolean {
-  const missing = runtime.provider.unpairedToolCalls(runtime.items);
-  if (missing.length === 0) return false;
-  for (const call of missing) {
-    runtime.items.push(runtime.provider.toolResult(call.callId, "[harness] this tool call has no result: adding a synthetic error result to repair the transcript"));
-  }
-  runtime.queuedHarnessNotes.push(`[harness] added ${missing.length} missing tool result(s) after the API rejected unpaired tool calls`);
+  const added = runtime.provider.repairToolPairs(
+    runtime.items,
+    "[harness] this tool call has no result: adding a synthetic error result to repair the transcript",
+  );
+  if (added === 0) return false;
+  runtime.queuedHarnessNotes.push(`[harness] added ${added} missing tool result(s) after the API rejected unpaired tool calls`);
   return true;
 }
 
 export function applyEditedPendingHealing(): boolean {
-  if (!fs.existsSync(lastGoodPath)) return false;
+  if (!runtime.editedPending || !fs.existsSync(lastGoodPath)) return false;
   try {
     const restored = readJson(lastGoodPath);
     if (!Array.isArray(restored.items)) return false;
     runtime.items = restored.items;
-    runtime.queuedHarnessNotes.push("[harness] your transcript edit was rejected by the API; the last accepted transcript was restored");
+    runtime.editedPending = false;
+    runtime.queuedHarnessNotes.push("[harness] the API rejected your edited transcript; the last accepted transcript was restored.");
+    journal("transcript_revert", { turn: runtime.meta.turn });
+    writeTranscript();
+    saveMeta();
     return true;
   } catch {
     return false;
@@ -164,20 +170,16 @@ export function handleHttp400(error: HttpError): boolean {
     return true;
   }
 
-  if (body.includes("edited_pending") && applyEditedPendingHealing()) return true;
+  if (applyEditedPendingHealing()) return true;
 
-  if (
-    (body.includes("function_call") || body.includes("tool_call") || body.includes("tool call")) &&
-    (body.includes("output") || body.includes("result") || body.includes("pair") || body.includes("call_id")) &&
-    applyUnpairedToolHealing()
-  ) {
+  if (UNPAIRED_RE.test(error.body) && applyUnpairedToolHealing()) {
     return true;
   }
 
-  if ((body.includes("image") || body.includes("vision")) && applyImageHealing()) return true;
+  if ((body.includes("image") || body.includes("vision") || body.includes("multimodal")) && applyImageHealing()) return true;
 
   if (
-    (body.includes("reasoning") || body.includes("encrypted") || body.includes("thinking")) &&
+    (body.includes("reasoning") || body.includes("encrypted") || body.includes("thinking") || body.includes("signature") || body.includes("thought")) &&
     applyReasoningHealing()
   ) {
     return true;
@@ -190,11 +192,9 @@ export async function callModel(): Promise<Digest> {
   const prompt = promptText();
   let healingAttempts = 0;
   while (true) {
-    const inputSnapshot = cloneJson(runtime.items);
     try {
-      journal("model_call", { turn: runtime.meta.turn, item_count: inputSnapshot.length });
+      journal("model_call", { turn: runtime.meta.turn, item_count: runtime.items.length });
       const result = await modelAttemptWithStreamRetries(prompt);
-      writeJsonAtomic(lastGoodPath, { items: inputSnapshot });
       journal("model_result", {
         turn: runtime.meta.turn,
         status: result.status,
@@ -210,6 +210,8 @@ export async function callModel(): Promise<Digest> {
         if (handleHttp400(error)) {
           healingAttempts += 1;
           flushHarnessNotes();
+          writeTranscript();
+          saveMeta();
           journal("transcript_self_heal", { turn: runtime.meta.turn, attempt: healingAttempts });
           logLine("recovered transcript after API HTTP 400; retrying model call");
           continue;

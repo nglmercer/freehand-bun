@@ -37,6 +37,9 @@ export function streamState(): JsonObject {
     finishReason: null,
     content: "",
     refusal: null,
+    reasoning: "",
+    reasoningDetails: [],
+    sawDone: false,
     toolCalls: new Map<number, JsonObject>(),
     usage: null,
   };
@@ -60,7 +63,10 @@ export async function parseSse(res: Response, resetIdle: () => void): Promise<Di
     const currentEvent = eventName;
     eventName = "message";
     dataLines = [];
-    if (dataText === "[DONE]") return;
+    if (dataText === "[DONE]") {
+      state.sawDone = true;
+      return;
+    }
     let parsed: JsonObject;
     try {
       parsed = JSON.parse(dataText);

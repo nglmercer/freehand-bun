@@ -1,14 +1,14 @@
 import fs from "node:fs";
 import { transcriptPath } from "./constants";
 import { runtime } from "./state";
-import { journal, logLine, saveMeta, sha256, writeTranscript } from "./storage";
+import { journal, logLine, sha256 } from "./storage";
 import type { JsonObject } from "./types";
 
 export function validTranscript(value: any): value is { items: JsonObject[] } {
   return value && typeof value === "object" && Array.isArray(value.items);
 }
 
-export function adoptEditedTranscript(preserveCount: number | null): void {
+export function adoptEditedTranscript(): void {
   if (!fs.existsSync(transcriptPath)) return;
   let currentText: string;
   try {
@@ -22,14 +22,30 @@ export function adoptEditedTranscript(preserveCount: number | null): void {
   try {
     const parsed = JSON.parse(currentText);
     if (!validTranscript(parsed)) throw new Error("transcript.items must be an array");
-    const appended = preserveCount === null ? [] : runtime.items.slice(preserveCount);
-    runtime.items = [...parsed.items, ...appended];
+    if (!parsed.items.every((item) => item && typeof item === "object" && !Array.isArray(item))) {
+      throw new Error("transcript.items must contain only objects");
+    }
+    const tail = runtime.items.slice(runtime.savedLen);
+    const before = runtime.savedLen;
+    runtime.items = [...parsed.items, ...tail];
     runtime.meta.transcript_sha = currentSha;
-    journal("transcript_adopted", { turn: runtime.meta.turn, item_count: runtime.items.length });
+    runtime.editedPending = true;
+    runtime.meta.transcript_edits = Number(runtime.meta.transcript_edits || 0) + 1;
+    const kept = tail.length > 0 ? `; kept ${tail.length} newer item(s)` : "";
+    runtime.queuedHarnessNotes.push(
+      `[harness] loaded your edited transcript.json (${before} -> ${parsed.items.length} items${kept}).`,
+    );
+    journal("transcript_edit", {
+      turn: runtime.meta.turn,
+      before,
+      edited: parsed.items.length,
+      kept_newer: tail.length,
+    });
   } catch (error) {
     runtime.queuedHarnessNotes.push(
-      `[harness] transcript.json could not be parsed after an edit (${String(error)}); the previous in-memory transcript is still in use`,
+      `[harness] transcript.json was edited but could not be loaded (${String(error)}); the previous transcript is used.`,
     );
+    runtime.meta.transcript_sha = currentSha;
     journal("transcript_edit_rejected", { turn: runtime.meta.turn, error: String(error) });
   }
 }
@@ -60,7 +76,12 @@ export function accountUsage(usage: JsonObject | null): void {
   runtime.meta.cached_input_tokens += numbers.cached;
   runtime.meta.output_tokens += numbers.output;
   runtime.meta.total_tokens += numbers.total;
-  runtime.meta.last_context_tokens = numbers.total;
+  runtime.meta.model_calls = Number(runtime.meta.model_calls || 0) + 1;
+  const reportedCost = usage?.cost_usd ?? usage?.cost;
+  if (typeof reportedCost === "number" && Number.isFinite(reportedCost)) {
+    runtime.meta.cost_usd = Number(runtime.meta.cost_usd || 0) + reportedCost;
+  }
+  runtime.meta.last_context_tokens = numbers.input;
 }
 
 export function elapsedMinutes(): number {
@@ -77,17 +98,15 @@ export function appendStatusLine(): void {
 }
 
 export function repairToolPairs(): void {
-  const missing = runtime.provider.unpairedToolCalls(runtime.items);
-  for (const call of missing) {
-    runtime.items.push(
-      runtime.provider.toolResult(
-        call.callId,
-        "[harness] this tool call has no result: the agent process stopped before it returned",
-      ),
+  const added = runtime.provider.repairToolPairs(
+    runtime.items,
+    "[harness] this tool call has no result: the agent process stopped before it returned",
+  );
+  if (added > 0) {
+    runtime.queuedHarnessNotes.push(
+      `[harness] ${added} tool call(s) had no result because the agent process stopped before they returned; each got an error result. Re-run them if still needed.`,
     );
-  }
-  if (missing.length > 0) {
-    journal("crash_resume_repair", { repaired: missing.length });
-    logLine(`repaired ${missing.length} unpaired tool call(s) after crash resume`);
+    journal("crash_resume_repair", { repaired: added });
+    logLine(`repaired ${added} unpaired tool call(s) after crash resume`);
   }
 }

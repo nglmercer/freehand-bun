@@ -2,7 +2,7 @@ import { lastErrorPath, resultPath, sessionRoot } from "./constants";
 import { runLoop } from "./loop";
 import { initializeFiles, initializeTaskAndTranscript } from "./session";
 import { runtime } from "./state";
-import { atomicWrite, ensureDirs, journal, logLine, saveMeta } from "./storage";
+import { atomicWrite, ensureDirs, journal, logLine, saveMeta, writeTranscript } from "./storage";
 
 function usageText(): string {
   return [
@@ -47,6 +47,7 @@ async function main(): Promise<void> {
     if (runtime.meta) {
       runtime.meta.status = "error";
       try {
+        if (runtime.items.length > 0) writeTranscript(false);
         saveMeta();
       } catch {}
     }

@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   harnessLogPath,
   journalPath,
+  lastGoodPath,
   logDir,
   metaPath,
   outputsDir,
@@ -61,10 +62,15 @@ export function transcriptText(value: JsonObject[]): string {
   return `${JSON.stringify({ items: value }, null, 2)}\n`;
 }
 
-export function writeTranscript(): void {
+export function writeTranscript(good = true): void {
+  runtime.meta.transcript_edit_pending = runtime.editedPending;
   const text = transcriptText(runtime.items);
   atomicWrite(transcriptPath, text);
+  runtime.savedLen = runtime.items.length;
   runtime.meta.transcript_sha = sha256(text);
+  if (good && !runtime.editedPending) {
+    atomicWrite(lastGoodPath, text);
+  }
 }
 
 export function saveMeta(): void {

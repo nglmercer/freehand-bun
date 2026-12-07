@@ -1,5 +1,3 @@
-
-
 export type JsonObject = Record<string, any>;
 
 export type ToolCall = {
@@ -15,6 +13,7 @@ export type Digest = {
   status: string;
   usage: JsonObject | null;
   refusal: boolean;
+  incompleteDetails?: JsonObject | null;
 };
 
 export type Provider = {
@@ -30,6 +29,7 @@ export type Provider = {
   digestStreamDone(state: JsonObject): Digest;
   digestJson(json: JsonObject): Digest;
   unpairedToolCalls(items: JsonObject[]): ToolCall[];
+  repairToolPairs(items: JsonObject[], text: string): number;
   dropReasoning(items: JsonObject[]): { items: JsonObject[]; removed: number };
   replaceImages(items: JsonObject[]): { items: JsonObject[]; replaced: number };
 };

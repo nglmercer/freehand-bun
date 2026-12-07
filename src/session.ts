@@ -62,6 +62,7 @@ export function initializeTaskAndTranscript(): void {
   } else {
     runtime.meta = {
       turn: 0,
+      model_calls: 0,
       input_tokens: 0,
       cached_input_tokens: 0,
       output_tokens: 0,
@@ -70,10 +71,13 @@ export function initializeTaskAndTranscript(): void {
       cost_usd: 0,
       status: "running",
       transcript_sha: "",
+      transcript_edit_pending: false,
+      transcript_edits: 0,
       session_id: randomUUID(),
       started_at: new Date().toISOString(),
     };
   }
+  runtime.editedPending = Boolean(runtime.meta.transcript_edit_pending);
   runtime.meta.session_id ||= randomUUID();
   runtime.meta.started_at ||= new Date().toISOString();
 
@@ -82,6 +86,7 @@ export function initializeTaskAndTranscript(): void {
     if (!validTranscript(parsed)) throw new Error(`${transcriptPath} is not a valid transcript`);
     runtime.items = parsed.items;
     runtime.meta.transcript_sha = sha256(fs.readFileSync(transcriptPath, "utf8"));
+    runtime.savedLen = runtime.items.length;
   } else {
     runtime.items = [runtime.provider.userMessage(task)];
     writeTranscript();

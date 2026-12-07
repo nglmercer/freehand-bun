@@ -7,6 +7,8 @@ export type RuntimeState = {
   queuedHarnessNotes: string[];
   meta: JsonObject;
   chatOmitStreamOptions: boolean;
+  savedLen: number;
+  editedPending: boolean;
 };
 
 export const runtime: RuntimeState = {
@@ -16,6 +18,6 @@ export const runtime: RuntimeState = {
   queuedHarnessNotes: [],
   meta: {},
   chatOmitStreamOptions: false,
+  savedLen: 0,
+  editedPending: false,
 };
-
-

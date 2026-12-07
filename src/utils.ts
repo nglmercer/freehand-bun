@@ -26,8 +26,12 @@ export function isContextOverflow(status: number, body: string): boolean {
     status === 413 ||
     lower.includes("context_length_exceeded") ||
     lower.includes("prompt too long") ||
+    lower.includes("prompt is too long") ||
     lower.includes("context window") ||
-    lower.includes("maximum context")
+    lower.includes("context length") ||
+    lower.includes("maximum context") ||
+    /input token count.*exceeds/.test(lower) ||
+    lower.includes("exceeded the model's context size")
   );
 }
 
