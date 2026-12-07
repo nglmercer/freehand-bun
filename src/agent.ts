@@ -37,6 +37,9 @@ async function main(): Promise<void> {
       resumed: runtime.meta.turn > 0,
     });
     logLine(`session ${runtime.meta.session_id} started in ${sessionRoot}`);
+    if (runtime.cfg.provider === "kilo-free") {
+      logLine("kilo-free uses anonymous free routing (200 requests/hour per IP); do not submit personal or confidential data");
+    }
     await runLoop();
   } catch (error) {
     const text = error instanceof Error ? error.stack || error.message : String(error);
