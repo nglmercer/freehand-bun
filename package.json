@@ -1,0 +1,14 @@
+{
+  "name": "freehand-bun",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/agent.ts",
+    "build": "bun build ./src/agent.ts --compile --outfile freehand",
+    "build:all": "bun build ./src/agent.ts --compile --target=bun-linux-x64 --outfile dist/freehand-linux-x64 && bun build ./src/agent.ts --compile --target=bun-darwin-arm64 --outfile dist/freehand-darwin-arm64 && bun build ./src/agent.ts --compile --target=bun-windows-x64 --outfile dist/freehand-windows-x64.exe",
+    "check": "bun build ./src/agent.ts --outdir dist --target bun"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}
