@@ -43,7 +43,7 @@ export function filteredEnvironment(policy: JsonObject | null): Record<string, s
 
   if (effective.ignore_default_excludes !== true) {
     for (const key of Object.keys(env)) {
-      if (/KEY|SECRET|TOKEN/i.test(key)) delete env[key];
+      if (/KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL/i.test(key) || /(^|_)AUTH(_|$)/i.test(key)) delete env[key];
     }
   }
 

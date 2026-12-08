@@ -186,6 +186,10 @@ export async function runLoop(): Promise<void> {
         `[harness] the model response was cut off: ${JSON.stringify(digest.incompleteDetails || null)}`,
       );
     }
+    if (digest.calls.length > 0) {
+      writeTranscript();
+      saveMeta();
+    }
 
     const batch: PreparedToolCall[] = [];
     const skipped = new Map<number, ToolExecutionResult>();

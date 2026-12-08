@@ -28,6 +28,7 @@ type TerminalShell = {
   statusPath: string;
   cwdPath: string;
   bytes: number;
+  outputTruncated: boolean;
   busy: boolean;
   dead: boolean;
   ready: boolean;
@@ -70,9 +71,22 @@ function writeInput(shell: TerminalShell, text: string): void {
 }
 
 function appendShellBytes(shell: TerminalShell, chunk: Uint8Array): void {
-  const buffer = Buffer.from(chunk);
+  let buffer = Buffer.from(chunk);
+  const configuredMax = Number(runtime.cfg.terminal_max_output_bytes || 16_000_000);
+  const maxBytes = Number.isFinite(configuredMax) ? Math.max(4096, configuredMax) : 16_000_000;
+  if (shell.bytes + buffer.length > maxBytes) {
+    const allowed = Math.max(0, maxBytes - shell.bytes);
+    if (allowed === 0) return;
+    buffer = buffer.subarray(0, allowed);
+  }
   fs.appendFileSync(shell.logPath, buffer);
   shell.bytes += buffer.length;
+  if (!shell.outputTruncated && shell.bytes >= maxBytes) {
+    const marker = Buffer.from(`\n…[terminal output truncated at ${maxBytes} bytes; later output is not retained]…\n`);
+    fs.appendFileSync(shell.logPath, marker);
+    shell.bytes += marker.length;
+    shell.outputTruncated = true;
+  }
 }
 
 async function readStreamToLog(shell: TerminalShell, stream: any): Promise<void> {
@@ -218,22 +232,33 @@ function spawnShellProcess(backend: Backend, workdir: string, env: Record<string
 
 async function initializeShell(shell: TerminalShell): Promise<void> {
   const ready = `__FREEHAND_READY_${randomUUID().replaceAll("-", "")}__`;
+  const waitFor = (condition: () => boolean): Promise<boolean> => waitForCondition(condition, 8000);
+  let ok = false;
   if (shell.backend === "cmd") {
     writeInput(shell, `echo ${ready}\n`);
+    ok = await waitFor(() => {
+      try {
+        return fs.existsSync(shell.logPath) && fs.readFileSync(shell.logPath, "utf8").includes(ready);
+      } catch {
+        return false;
+      }
+    });
   } else {
-    writeInput(
-      shell,
-      `stty -echo 2>/dev/null; bind 'set enable-bracketed-paste off' 2>/dev/null; export PS1='' PS2=''; set +H 2>/dev/null; exec 3>>${shellQuote(shell.statusPath)} 4>>${shellQuote(shell.cwdPath)}; __fh_seq=0; export PROMPT_COMMAND='__ec=$?; __fh_seq=$((__fh_seq+1)); printf "__FREEHAND_AUTO_%s_%s__\\n" "$__fh_seq" "$__ec" >&3; printf "__FREEHAND_CWD_%s__\\n" "$PWD" >&4'; printf '${ready}\\n' >&3\n`,
-    );
-  }
-  const ok = await waitForCondition(() => {
-    try {
-      const target = shell.backend === "cmd" ? shell.logPath : shell.statusPath;
-      return fs.existsSync(target) && fs.readFileSync(target, "utf8").includes(ready);
-    } catch {
-      return false;
+    const setup = `stty -echo 2>/dev/null; bind 'set enable-bracketed-paste off' 2>/dev/null; export PS1='' PS2=''; set +H 2>/dev/null; exec 3>>${shellQuote(shell.statusPath)} 4>>${shellQuote(shell.cwdPath)}; __fh_seq=0; export PROMPT_COMMAND='__ec=$?; __fh_seq=$((__fh_seq+1)); printf "__FREEHAND_AUTO_%s_%s__\\n" "$__fh_seq" "$__ec" >&3; printf "__FREEHAND_CWD_%s__\\n" "$PWD" >&4'`;
+    if (shell.backend === "pty") {
+      // The readiness marker is a separate second command. Waiting for the
+      // prompt-hook sequence twice guarantees the hook is installed before a
+      // user command can start, so initialization cannot be mistaken for that
+      // command's completion.
+      writeInput(shell, `${setup}\n`);
+      const hooked = await waitFor(() => latestStatusSeq(shell) >= 1);
+      if (hooked) writeInput(shell, `printf '${ready}\\n' >&3\n`);
+      ok = hooked && await waitFor(() => latestStatusSeq(shell) >= 2 && readStatus(shell).includes(ready));
+    } else {
+      writeInput(shell, `${setup}; printf '${ready}\\n' >&3\n`);
+      ok = await waitFor(() => readStatus(shell).includes(ready));
     }
-  }, 8000);
+  }
   if (!ok) {
     closeShell(shell);
     throw new Error("persistent terminal did not become ready");
@@ -275,6 +300,7 @@ function allocateShell(): TerminalShell | null {
     statusPath,
     cwdPath,
     bytes: 0,
+    outputTruncated: false,
     busy: true,
     dead: false,
     ready: false,

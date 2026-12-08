@@ -79,14 +79,42 @@ export async function runBashTool(args: JsonObject, outputPath: string): Promise
       cwd: workdir,
       env,
       stdin: "ignore",
-      stdout: outputFd,
-      stderr: outputFd,
+      stdout: "pipe",
+      stderr: "pipe",
       detached: !isWindows,
     });
   } catch (error) {
     fs.closeSync(outputFd);
     return `bash: the tool call failed (${String(error)})`;
   }
+
+  const configuredMax = Number(runtime.cfg.terminal_max_output_bytes || 16_000_000);
+  const maxBytes = Number.isFinite(configuredMax) ? Math.max(4096, configuredMax) : 16_000_000;
+  const outputState = { bytes: 0, truncated: false };
+  const writeOutput = (chunk: Uint8Array): void => {
+    if (outputState.truncated) return;
+    let buffer = Buffer.from(chunk);
+    if (outputState.bytes + buffer.length > maxBytes) {
+      buffer = buffer.subarray(0, Math.max(0, maxBytes - outputState.bytes));
+    }
+    if (buffer.length > 0) {
+      fs.writeSync(outputFd, buffer);
+      outputState.bytes += buffer.length;
+    }
+    if (outputState.bytes >= maxBytes) {
+      const marker = Buffer.from(`\n…[output truncated at ${maxBytes} bytes; later output is not retained]…\n`);
+      fs.writeSync(outputFd, marker);
+      outputState.truncated = true;
+    }
+  };
+  const pump = async (stream: any): Promise<void> => {
+    if (!stream) return;
+    try {
+      for await (const chunk of stream) writeOutput(chunk);
+    } catch {}
+  };
+  const stdoutPump = pump(proc.stdout);
+  const stderrPump = pump(proc.stderr);
 
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -97,6 +125,7 @@ export async function runBashTool(args: JsonObject, outputPath: string): Promise
   let exitCode: number;
   try {
     exitCode = await proc.exited;
+    await Promise.all([stdoutPump, stderrPump]);
   } finally {
     clearTimeout(timer);
     try {

@@ -66,11 +66,28 @@ function validateTextFile(filePath: string): string | null {
   return null;
 }
 
+function usesCrlf(filePath: string): boolean {
+  try {
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return false;
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const sample = Buffer.alloc(8192);
+      const bytes = fs.readSync(fd, sample, 0, sample.length, 0);
+      const firstLine = sample.subarray(0, bytes).toString("utf8").split("\n", 1)[0];
+      return firstLine.endsWith("\r");
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
 function writeFile(filePath: string, content: string): void {
   const target = fs.existsSync(filePath) && fs.lstatSync(filePath).isSymbolicLink()
     ? fs.realpathSync(filePath)
     : filePath;
-  atomicWrite(target, content);
+  atomicWrite(target, usesCrlf(target) ? content.replace(/\n/g, "\r\n") : content);
 }
 
 function historyKey(filePath: string): string {

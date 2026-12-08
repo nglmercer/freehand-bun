@@ -13,6 +13,13 @@ function usageText(): string {
     "  freehand <task>          Create session/task.md if needed, then run",
     "",
     "Set FREEHAND_SESSION to use another session directory.",
+    "",
+    "Options:",
+    "  --json, --jsonl             Stream durable events as JSON lines",
+    "  --no-context                Disable environment/project context injection",
+    "  --no-project-instructions   Do not load AGENTS.md/CLAUDE.md",
+    "  --no-project-skills         Do not list project skills",
+    "  --help                      Show this help",
   ].join("\n");
 }
 
@@ -84,6 +91,9 @@ async function main(): Promise<void> {
     }
     try {
       atomicWrite(resultPath, `# FreeHand result\n\nStatus: \`error\`\n\n${text}\n`);
+    } catch {}
+    try {
+      closeAllTerminalSessions();
     } catch {}
     journal("error", { error: text });
     console.error(text);

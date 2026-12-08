@@ -39,12 +39,29 @@ export function initializeFiles(): void {
     throw new Error(`could not parse ${configPath}: ${String(error)}`);
   }
   runtime.cfg = { ...DEFAULT_CONFIG, ...userConfig };
+  if (process.argv.includes("--no-project-instructions")) runtime.cfg.load_project_instructions = false;
+  if (process.argv.includes("--no-project-skills")) runtime.cfg.load_project_skills = false;
+  if (process.argv.includes("--no-context")) {
+    runtime.cfg.include_environment_context = false;
+    runtime.cfg.load_project_instructions = false;
+    runtime.cfg.load_user_instructions = false;
+    runtime.cfg.load_project_skills = false;
+  }
   runtime.provider = makeProvider();
   initializeEventLog();
 }
 
 export function taskArguments(): string[] {
-  const ignored = new Set(["--json", "--jsonl", "--headless", "--always-approve", "--yolo"]);
+  const ignored = new Set([
+    "--json",
+    "--jsonl",
+    "--headless",
+    "--always-approve",
+    "--yolo",
+    "--no-context",
+    "--no-project-instructions",
+    "--no-project-skills",
+  ]);
   return process.argv.slice(2).filter((arg) => !ignored.has(arg));
 }
 

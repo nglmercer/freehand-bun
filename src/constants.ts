@@ -17,6 +17,7 @@ export const DEFAULT_CONFIG: JsonObject = {
   bash_timeout_s: 120,
   terminal_no_change_timeout_s: 30,
   terminal_max_sessions: 4,
+  terminal_max_output_bytes: 16000000,
   tool_output_max_chars: 40000,
   file_editor_max_chars: 16000,
   status_line: true,

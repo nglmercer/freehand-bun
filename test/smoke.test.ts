@@ -91,6 +91,10 @@ test("openai-responses streaming loop executes bash and finishes", async () => {
     const transcript = readTranscript(session);
     expect(JSON.stringify(transcript.items)).toContain("responses-ok");
     expect(fs.existsSync(path.join(session, "log", "outputs", "t001_c1.txt"))).toBe(true);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(session).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(path.join(session, "transcript.json")).mode & 0o777).toBe(0o600);
+    }
   } finally {
     server.stop(true);
   }
@@ -234,6 +238,41 @@ test("crash resume repairs unpaired tool calls", async () => {
     const run = await runAgent(session, "openai-responses", server.port);
     expect(run.exitCode).toBe(0);
     expect(JSON.stringify(readTranscript(session).items)).toContain("agent process stopped before it returned");
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("tool calls are persisted before execution so a crash can be repaired on resume", async () => {
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const body = await req.json();
+      const hasToolResult = JSON.stringify(body.input || []).includes("function_call_output");
+      const item = hasToolResult
+        ? { type: "message", role: "assistant", content: [{ type: "output_text", text: "crash resume final" }] }
+        : {
+            type: "function_call",
+            call_id: "crash-call",
+            name: "bash",
+            arguments: JSON.stringify({ command: "kill -9 $PPID", description: "Kill the agent during tool execution" }),
+          };
+      return new Response(responsesEventStream(item), { headers: { "Content-Type": "text/event-stream" } });
+    },
+  });
+  const session = tempSession();
+  try {
+    const crashed = await runAgent(session, "openai-responses", server.port);
+    expect(crashed.exitCode).not.toBe(0);
+    const afterCrash = JSON.stringify(readTranscript(session).items);
+    expect(afterCrash).toContain("crash-call");
+    expect(afterCrash).not.toContain("agent process stopped before it returned");
+
+    const resumed = await runAgent(session, "openai-responses", server.port);
+    expect(resumed.exitCode).toBe(0);
+    expect(readResult(session)).toContain("crash resume final");
+    const repaired = JSON.stringify(readTranscript(session).items);
+    expect(repaired).toContain("agent process stopped before it returned");
   } finally {
     server.stop(true);
   }

@@ -6,6 +6,7 @@ import { streamState } from "../src/client";
 import { maybeCondenseContext } from "../src/condenser";
 import { contextBlock, projectInstructionFiles } from "../src/context";
 import { DEFAULT_CONFIG } from "../src/constants";
+import { filteredEnvironment } from "../src/env";
 import { executeTool, executeToolBatch } from "../src/executor";
 import { runFileEditorTool } from "../src/file_editor";
 import { chatProvider, responsesProvider } from "../src/providers";
@@ -498,4 +499,68 @@ test("environment, project instructions and skills appear in the initial context
   expect(block).toContain("git repository:");
   expect(block).toContain("PROJECT_RULE_ALPHA");
   expect(block).toContain("demo: Use for demo tasks.");
+});
+
+test("file editor preserves CRLF line endings when editing", async () => {
+  const dir = tempDir();
+  configureRuntime(dir);
+  const filePath = path.join(dir, "crlf.txt");
+  fs.writeFileSync(filePath, "hello\r\nworld\r\n");
+  const result = await runFileEditorTool({ command: "str_replace", path: filePath, old_str: "world", new_str: "CORE" });
+  expect(result.isError).not.toBe(true);
+  expect(fs.readFileSync(filePath, "utf8")).toBe("hello\r\nCORE\r\n");
+});
+
+test("project instruction symlinks escaping the repository are ignored", () => {
+  const dir = tempDir();
+  const outside = path.join(dir, "outside-secret.md");
+  const repo = path.join(dir, "repo");
+  fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+  fs.writeFileSync(outside, "SHOULD_NOT_LOAD");
+  fs.symlinkSync(outside, path.join(repo, "AGENTS.md"));
+  expect(projectInstructionFiles(repo)).toEqual([]);
+  configureRuntime(repo);
+  expect(contextBlock()).not.toContain("SHOULD_NOT_LOAD");
+});
+
+test("default terminal environment strips credential-like variables without stripping author metadata", () => {
+  process.env.FREEHAND_TEST_PASSWORD = "secret";
+  process.env.FREEHAND_TEST_AUTH = "secret";
+  process.env.FREEHAND_TEST_CREDENTIALS = "secret";
+  process.env.GIT_AUTHOR_NAME = "freehand-test";
+  try {
+    const env = filteredEnvironment(null);
+    expect(env.FREEHAND_TEST_PASSWORD).toBeUndefined();
+    expect(env.FREEHAND_TEST_AUTH).toBeUndefined();
+    expect(env.FREEHAND_TEST_CREDENTIALS).toBeUndefined();
+    expect(env.GIT_AUTHOR_NAME).toBe("freehand-test");
+  } finally {
+    delete process.env.FREEHAND_TEST_PASSWORD;
+    delete process.env.FREEHAND_TEST_AUTH;
+    delete process.env.FREEHAND_TEST_CREDENTIALS;
+    delete process.env.GIT_AUTHOR_NAME;
+  }
+});
+
+test("fresh terminal initialization cannot be mistaken for command completion", async () => {
+  const dir = tempDir();
+  configureRuntime(dir);
+  for (let index = 0; index < 4; index += 1) {
+    const result = await runTerminalTool({ command: `printf FAST_INIT_${index}`, reset: true, timeout: 2 }, path.join(dir, `fast${index}.txt`));
+    expect(result.text).toContain(`FAST_INIT_${index}`);
+    expect(result.observation?.exit_code).toBe(0);
+  }
+});
+
+test("terminal output retention is capped so runaway output cannot fill disk", async () => {
+  const dir = tempDir();
+  configureRuntime(dir);
+  runtime.cfg.terminal_max_output_bytes = 32768;
+  const outputPath = path.join(dir, "flood.txt");
+  const flooded = await runTerminalTool({ command: "yes FLOOD", timeout: 1 }, outputPath);
+  expect(flooded.observation?.timeout).toBe(true);
+  expect(fs.readFileSync(outputPath, "utf8")).toContain("terminal output truncated at 32768 bytes");
+  expect(fs.statSync(outputPath).size).toBeLessThan(40000);
+  const stopped = await runTerminalTool({ command: "C-c", is_input: true, timeout: 2 }, path.join(dir, "flood-stop.txt"));
+  expect(stopped.observation?.exit_code).toBe(130);
 });

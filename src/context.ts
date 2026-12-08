@@ -28,6 +28,22 @@ function directoryChain(root: string, cwd: string): string[] {
   return chain;
 }
 
+function isInside(filePath: string, boundary: string): boolean {
+  const relative = path.relative(path.resolve(boundary), path.resolve(filePath));
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+function safeProjectFile(filePath: string, boundary: string): boolean {
+  try {
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() && !stat.isSymbolicLink()) return false;
+    if (stat.isSymbolicLink() && !isInside(fs.realpathSync(filePath), boundary)) return false;
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function projectInstructionFiles(cwd: string): string[] {
   const resolved = path.resolve(cwd);
   const root = gitRoot(resolved) || resolved;
@@ -35,7 +51,7 @@ export function projectInstructionFiles(cwd: string): string[] {
   for (const dir of directoryChain(root, resolved)) {
     for (const name of PROJECT_FILES) {
       const candidate = path.join(dir, name);
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      if (safeProjectFile(candidate, root)) {
         found.push(candidate);
         break;
       }
@@ -99,14 +115,15 @@ function skillDirectories(cwd: string): string[] {
 
 function projectSkills(cwd: string): SkillInfo[] {
   const found = new Map<string, SkillInfo>();
+  const boundary = gitRoot(path.resolve(cwd)) || path.resolve(cwd);
   for (const root of skillDirectories(cwd)) {
     if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) continue;
     for (const entry of fs.readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isDirectory()) continue;
       const skillPath = path.join(root, entry.name, "SKILL.md");
       try {
-        if (!fs.existsSync(skillPath)) continue;
-        const meta = frontMatter(fs.readFileSync(skillPath, "utf8").slice(0, 8000));
+        if (!safeProjectFile(skillPath, boundary)) continue;
+        const meta = frontMatter(readLimited(skillPath, 8000));
         if (truthy(meta["disable-model-invocation"])) continue;
         const name = meta.name || entry.name;
         found.set(name, {
@@ -121,9 +138,28 @@ function projectSkills(cwd: string): SkillInfo[] {
 }
 
 function readLimited(filePath: string, maxChars: number): string {
-  const text = fs.readFileSync(filePath, "utf8");
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, maxChars)}\n…[truncated; full file: ${filePath}]`;
+  const byteLimit = Math.max(1024, maxChars * 4);
+  const size = fs.statSync(filePath).size;
+  let text: string;
+  let truncated = false;
+  if (size > byteLimit) {
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const buffer = Buffer.alloc(byteLimit);
+      const bytes = fs.readSync(fd, buffer, 0, byteLimit, 0);
+      text = buffer.subarray(0, bytes).toString("utf8");
+      truncated = true;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } else {
+    text = fs.readFileSync(filePath, "utf8");
+  }
+  if (text.length > maxChars) {
+    text = text.slice(0, maxChars);
+    truncated = true;
+  }
+  return truncated ? `${text}\n…[truncated; full file: ${filePath}]` : text;
 }
 
 export function contextBlock(): string {
