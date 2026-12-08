@@ -9,11 +9,26 @@
     "build:all": "bun build ./src/agent.ts --compile --target=bun-linux-x64 --outfile dist/freehand-linux-x64 && bun build ./src/agent.ts --compile --target=bun-darwin-arm64 --outfile dist/freehand-darwin-arm64 && bun build ./src/agent.ts --compile --target=bun-windows-x64 --outfile dist/freehand-windows-x64.exe",
     "check": "bun run typecheck && bun build ./src/agent.ts --outdir dist --target bun",
     "typecheck": "tsc --noEmit",
-    "test": "bun test --preload ./test/setup.ts"
+    "test": "bun test --preload ./test/setup.ts",
+    "release:check": "bun run typecheck && bun test && bun run check && bun run build:all",
+    "checksums": "sh scripts/checksums.sh"
   },
   "dependencies": {},
   "devDependencies": {
-    "@types/bun": "^1.4.5",
-    "typescript": "^7.0.2"
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  },
+  "description": "Headless zero-configuration coding-agent runtime compiled to standalone Bun binaries",
+  "license": "MIT",
+  "keywords": [
+    "agent",
+    "coding-agent",
+    "bun",
+    "headless",
+    "openhands",
+    "freehand"
+  ],
+  "engines": {
+    "bun": ">=1.4.0"
   }
 }
