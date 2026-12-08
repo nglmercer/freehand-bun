@@ -14,6 +14,15 @@ export type Digest = {
   usage: JsonObject | null;
   refusal: boolean;
   incompleteDetails?: JsonObject | null;
+  responseId?: string | null;
+  reasoningContent?: string | null;
+};
+
+export type ToolExecutionResult = {
+  text: string;
+  observation?: JsonObject;
+  isError?: boolean;
+  finishMessage?: string;
 };
 
 export type Provider = {

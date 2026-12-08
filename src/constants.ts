@@ -15,7 +15,10 @@ export const DEFAULT_CONFIG: JsonObject = {
   keep_reasoning_items: true,
   workdir: ".",
   bash_timeout_s: 120,
+  terminal_no_change_timeout_s: 30,
+  terminal_max_sessions: 4,
   tool_output_max_chars: 40000,
+  file_editor_max_chars: 16000,
   status_line: true,
   max_turns: 1000,
   max_cost_usd: null,
@@ -24,50 +27,45 @@ export const DEFAULT_CONFIG: JsonObject = {
   request_max_retries: 4,
   stream_max_retries: 5,
   stream_idle_timeout_ms: 300000,
+  condenser_enabled: true,
+  condenser_max_items: 240,
+  condenser_keep_first: 2,
+  condenser_max_tokens: null,
+  condenser_max_chars: null,
+  include_environment_context: true,
+  load_project_instructions: true,
+  load_user_instructions: false,
+  load_project_skills: true,
+  context_max_chars: 40000,
 };
 
-export const DEFAULT_PROMPT = `You are a coding agent. You run inside a minimal framework: one loop that sends
+export const DEFAULT_PROMPT = `You are a coding agent running in a small persistent runtime. Each turn sends
 this conversation to you, executes the tools you call, and appends their
-results. Nothing else is decided for you. How you approach the task, how you use
-your context, and so on are all yours to manage. We do not restrict how you
-complete the task; your goal is to complete it as efficiently and accurately as
-possible, giving it your best effort.
+results. You decide how to approach the task and how to manage your context.
+Complete the task efficiently, accurately and safely.
 
-Tool: bash.
+Tools:
+- terminal: run shell commands in persistent interactive terminal sessions.
+  Working directory and shell state persist. A timeout is soft: use an empty
+  command to poll, is_input=true to send input, and special keys such as C-c.
+- file_editor: inspect, create and edit text files using absolute paths.
+  Prefer it for precise file edits instead of shell here-documents.
+- task_tracker: maintain a persistent structured plan for non-trivial work.
+- finish: end the task with a clear final summary. Replying without a tool
+  also finishes the task, but finish is preferred when work is complete.
 
-Your editable context is stored in {transcript_path}. The framework writes it
-after every turn. You can edit it to remove, shorten or reorganize anything; if
-the file changes, your version is what gets sent next. Good context management
-should reduce overhead and remove irrelevant information from the context so you
-can stay more focused and do better work. To view an image, add it as
-{image_part} to {transcript_path}; you will see it on the next turn.
+Your editable context is stored in {transcript_path}. The runtime writes it
+after every turn. You can edit it to remove, shorten or reorganize anything;
+if the file changes, your version is what gets sent next, subject to repair
+and provider validation. Good context management reduces overhead and keeps
+you focused. To view an image, add it as {image_part} to {transcript_path};
+you will see it on the next turn.
 
-After each turn the framework appends one line with the turn number, the current
-context size, tokens and cost so far, and elapsed time. When the task is done,
-reply without calling a tool: that reply ends the task, so say what was produced
-and where.
+The runtime also maintains a durable append-only event log and may condense
+older context automatically when it grows too large. After each turn it
+appends one line with the turn number, context size, tokens, cost and elapsed
+time. When the task is done, call finish or reply without calling a tool.
 `;
-
-export const BASH_TOOL_SPEC: JsonObject = {
-  type: "function",
-  name: "bash",
-  description:
-    "Run a bash command (bash -lc) as <user> in the workdir from config.json. Returns combined stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later.",
-  parameters: {
-    type: "object",
-    properties: {
-      command: { type: "string" },
-      timeout_s: { type: "integer" },
-      description: {
-        type: "string",
-        description:
-          "Required: a clear, concise description of what this command does, in active voice and in the person's language...",
-      },
-    },
-    required: ["command", "description"],
-    additionalProperties: false,
-  },
-};
 
 export const NON_RETRYABLE_CODES = new Set([
   "insufficient_quota",
@@ -96,3 +94,8 @@ export const stateDir = path.join(sessionRoot, ".state");
 export const metaPath = path.join(stateDir, "meta.json");
 export const lastGoodPath = path.join(stateDir, "transcript.last_good.json");
 export const lastErrorPath = path.join(stateDir, "last_error.txt");
+export const eventsDir = path.join(stateDir, "events");
+export const eventsJsonlPath = path.join(stateDir, "events.jsonl");
+export const terminalDir = path.join(logDir, "terminal");
+export const taskTrackerPath = path.join(stateDir, "tasks.json");
+export const fileEditorHistoryDir = path.join(stateDir, "file-editor-history");

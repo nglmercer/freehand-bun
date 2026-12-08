@@ -31,7 +31,7 @@ export function truncateMiddle(text: string, maxChars: number, outputPath: strin
   return `${text.slice(0, head)}\n…[${removed} chars truncated; full output: ${outputPath}]…\n${text.slice(-tail)}`;
 }
 
-function readOutputFile(outputPath: string): Buffer {
+export function readOutputFile(outputPath: string): Buffer {
   const size = fs.statSync(outputPath).size;
   if (size <= OUTPUT_FILE_LIMIT) return fs.readFileSync(outputPath);
 

@@ -9,6 +9,9 @@ import {
   taskPath,
   transcriptPath,
 } from "./constants";
+import { promptText } from "./client";
+import { contextBlock } from "./context";
+import { appendEvent, appendUserMessageEvent, initializeEventLog } from "./events";
 import { makeProvider } from "./providers";
 import { runtime } from "./state";
 import type { JsonObject } from "./types";
@@ -25,6 +28,7 @@ import {
 
 export function initializeFiles(): void {
   ensureDirs();
+  runtime.jsonEvents = process.argv.includes("--json") || process.argv.includes("--jsonl");
   if (!fs.existsSync(configPath)) writeJsonAtomic(configPath, DEFAULT_CONFIG);
   if (!fs.existsSync(promptPath)) atomicWrite(promptPath, DEFAULT_PROMPT);
 
@@ -36,10 +40,16 @@ export function initializeFiles(): void {
   }
   runtime.cfg = { ...DEFAULT_CONFIG, ...userConfig };
   runtime.provider = makeProvider();
+  initializeEventLog();
+}
+
+export function taskArguments(): string[] {
+  const ignored = new Set(["--json", "--jsonl", "--headless", "--always-approve", "--yolo"]);
+  return process.argv.slice(2).filter((arg) => !ignored.has(arg));
 }
 
 export function initializeTaskAndTranscript(): void {
-  const cliTask = process.argv.slice(2).join(" ").trim();
+  const cliTask = taskArguments().join(" ").trim();
   if (cliTask.length > 0) {
     if (!fs.existsSync(taskPath)) {
       atomicWrite(taskPath, `${cliTask}\n`);
@@ -70,6 +80,8 @@ export function initializeTaskAndTranscript(): void {
       last_context_tokens: 0,
       cost_usd: 0,
       status: "running",
+      execution_status: "running",
+      condensations: 0,
       transcript_sha: "",
       transcript_edit_pending: false,
       transcript_edits: 0,
@@ -88,7 +100,10 @@ export function initializeTaskAndTranscript(): void {
     runtime.meta.transcript_sha = sha256(fs.readFileSync(transcriptPath, "utf8"));
     runtime.savedLen = runtime.items.length;
   } else {
-    runtime.items = [runtime.provider.userMessage(task)];
+    const initialTask = `${contextBlock()}${task}`;
+    runtime.items = [runtime.provider.userMessage(initialTask)];
+    appendEvent("SystemPromptEvent", "system", { system_prompt: promptText() });
+    appendUserMessageEvent(initialTask);
     writeTranscript();
   }
 

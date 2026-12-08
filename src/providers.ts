@@ -1,4 +1,5 @@
-import { BASH_TOOL_SPEC, NON_RETRYABLE_CODES } from "./constants";
+import { NON_RETRYABLE_CODES } from "./constants";
+import { responsesToolSchemas, chatToolSchemas } from "./toolspec";
 import { runtime } from "./state";
 import { StreamFailure, StreamInterrupted, type Digest, type JsonObject, type Provider, type ToolCall } from "./types";
 import { cloneJson, stripItemIds } from "./utils";
@@ -42,7 +43,6 @@ export function responsesProvider(): Provider {
         model: runtime.cfg.model,
         instructions: promptText,
         input: inputItems,
-        tools: [BASH_TOOL_SPEC],
         parallel_tool_calls: runtime.cfg.parallel_tool_calls,
         reasoning: { effort: runtime.cfg.reasoning_effort },
         store: false,
@@ -55,6 +55,7 @@ export function responsesProvider(): Provider {
       if (runtime.cfg.prompt_cache_key) {
         body.prompt_cache_key = runtime.meta.session_id;
       }
+      if (!runtime.condensationInProgress) body.tools = responsesToolSchemas();
       return body;
     },
     inputItems(input: JsonObject[]): JsonObject[] {
@@ -116,7 +117,7 @@ export function responsesProvider(): Provider {
         .filter((item) => item.type === "function_call" && !answered.has(String(item.call_id)))
         .map((item) => ({
           callId: String(item.call_id),
-          name: String(item.name || "bash"),
+          name: String(item.name || "terminal"),
           argumentsText: String(item.arguments || ""),
         }));
     },
@@ -173,7 +174,7 @@ export function responsesProvider(): Provider {
 export function normalizeChatToolCall(call: JsonObject): ToolCall {
   return {
     callId: String(call.id || call.call_id || ""),
-    name: String(call.function?.name || call.name || "bash"),
+    name: String(call.function?.name || call.name || "terminal"),
     argumentsText: String(call.function?.arguments || call.arguments || ""),
   };
 }
@@ -204,7 +205,7 @@ export function digestResponsesJson(response: JsonObject): Digest {
     if (item.type === "function_call") {
       calls.push({
         callId: String(item.call_id || item.id || ""),
-        name: String(item.name || "bash"),
+        name: String(item.name || "terminal"),
         argumentsText: String(item.arguments || ""),
       });
     }
@@ -234,6 +235,7 @@ export function digestResponsesJson(response: JsonObject): Digest {
     usage: response.usage || null,
     refusal,
     incompleteDetails: response.incomplete_details || null,
+    responseId: response.id || null,
   };
 }
 
@@ -284,6 +286,8 @@ export function digestChatPayload(payload: JsonObject): Digest {
     usage: normalizeChatUsage(payload.usage),
     refusal: Boolean(message.refusal) || finishReason === "content_filter",
     incompleteDetails: finishReason === "length" ? { reason: "length" } : null,
+    responseId: payload.id || null,
+    reasoningContent: typeof reasoningContent === "string" ? reasoningContent : null,
   };
 }
 
@@ -339,16 +343,6 @@ export function chatProvider(): Provider {
       const body: JsonObject = {
         model: runtime.cfg.model,
         messages: [{ role: "system", content: promptText }, ...inputItems],
-        tools: [
-          {
-            type: "function",
-            function: {
-              name: BASH_TOOL_SPEC.name,
-              description: BASH_TOOL_SPEC.description,
-              parameters: BASH_TOOL_SPEC.parameters,
-            },
-          },
-        ],
         parallel_tool_calls: runtime.cfg.parallel_tool_calls,
         stream: runtime.cfg.stream,
       };
@@ -358,6 +352,7 @@ export function chatProvider(): Provider {
       if (runtime.cfg.max_output_tokens !== null && runtime.cfg.max_output_tokens !== undefined) {
         body.max_tokens = runtime.cfg.max_output_tokens;
       }
+      if (!runtime.condensationInProgress) body.tools = chatToolSchemas();
       return body;
     },
     inputItems(input: JsonObject[]): JsonObject[] {

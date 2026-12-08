@@ -9,6 +9,8 @@ export type RuntimeState = {
   chatOmitStreamOptions: boolean;
   savedLen: number;
   editedPending: boolean;
+  jsonEvents: boolean;
+  condensationInProgress: boolean;
 };
 
 export const runtime: RuntimeState = {
@@ -20,4 +22,6 @@ export const runtime: RuntimeState = {
   chatOmitStreamOptions: false,
   savedLen: 0,
   editedPending: false,
+  jsonEvents: false,
+  condensationInProgress: false,
 };

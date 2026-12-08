@@ -1,8 +1,10 @@
 import { lastErrorPath, resultPath, sessionRoot } from "./constants";
+import { appendEvent } from "./events";
 import { runLoop } from "./loop";
 import { initializeFiles, initializeTaskAndTranscript } from "./session";
 import { runtime } from "./state";
 import { atomicWrite, ensureDirs, journal, logLine, saveMeta, writeTranscript } from "./storage";
+import { closeAllTerminalSessions } from "./terminal";
 
 function usageText(): string {
   return [
@@ -12,6 +14,34 @@ function usageText(): string {
     "",
     "Set FREEHAND_SESSION to use another session directory.",
   ].join("\n");
+}
+
+function installCancellationHandlers(): void {
+  let cancelling = false;
+  const cancel = (signal: string): void => {
+    if (cancelling) process.exit(signal === "SIGTERM" ? 143 : 130);
+    cancelling = true;
+    try {
+      runtime.meta.status = "stopped_cancelled";
+      runtime.meta.execution_status = "paused";
+      runtime.meta.finished_at = new Date().toISOString();
+      writeTranscript(false);
+      saveMeta();
+      appendEvent("ConversationPausedEvent", "environment", {
+        signal,
+        status: "stopped_cancelled",
+        execution_status: "paused",
+      });
+      atomicWrite(resultPath, `# FreeHand result\n\nStatus: \`stopped_cancelled\`\n\nThe run was interrupted by ${signal}. The session can be resumed, but terminal processes from the interrupted process are not preserved.\n`);
+      journal("cancelled", { signal });
+    } catch {}
+    try {
+      closeAllTerminalSessions();
+    } catch {}
+    process.exit(signal === "SIGTERM" ? 143 : 130);
+  };
+  process.on("SIGINT", () => cancel("SIGINT"));
+  process.on("SIGTERM", () => cancel("SIGTERM"));
 }
 
 async function main(): Promise<void> {
@@ -24,6 +54,7 @@ async function main(): Promise<void> {
   try {
     initializeFiles();
     initializeTaskAndTranscript();
+    installCancellationHandlers();
 
     const keyRequired = runtime.cfg.provider !== "kilo-free";
     if (keyRequired && runtime.cfg.api_key_env && !process.env[String(runtime.cfg.api_key_env)]) {

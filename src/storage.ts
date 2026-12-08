@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  eventsDir,
+  fileEditorHistoryDir,
   harnessLogPath,
   journalPath,
   lastGoodPath,
@@ -10,13 +12,14 @@ import {
   outputsDir,
   sessionRoot,
   stateDir,
+  terminalDir,
   transcriptPath,
 } from "./constants";
 import { runtime } from "./state";
 import type { JsonObject } from "./types";
 
 export function ensureDirs(): void {
-  for (const dir of [sessionRoot, logDir, outputsDir, stateDir]) {
+  for (const dir of [sessionRoot, logDir, outputsDir, stateDir, eventsDir, terminalDir, fileEditorHistoryDir]) {
     fs.mkdirSync(dir, { recursive: true });
   }
 }
@@ -55,7 +58,7 @@ export function journal(event: string, data: JsonObject = {}): void {
 export function logLine(message: string): void {
   const line = `${new Date().toISOString()} ${message}`;
   appendLine(harnessLogPath, line);
-  console.log(line);
+  if (!runtime.jsonEvents) console.log(line);
 }
 
 export function transcriptText(value: JsonObject[]): string {

@@ -41,7 +41,7 @@ export function filteredEnvironment(policy: JsonObject | null): Record<string, s
     env = coreEnvironment();
   }
 
-  if (effective.ignore_default_excludes === false) {
+  if (effective.ignore_default_excludes !== true) {
     for (const key of Object.keys(env)) {
       if (/KEY|SECRET|TOKEN/i.test(key)) delete env[key];
     }
