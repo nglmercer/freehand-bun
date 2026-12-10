@@ -12,6 +12,7 @@
     "test": "bun test --preload ./test/setup.ts",
     "release:check": "bun run typecheck && bun test && bun run check && bun run build:all",
     "bench": "bun bench/runner/run.ts",
+    "bench:probe": "bun bench/runner/probe.ts",
     "bench:serve": "bun bench/db/serve.ts",
     "bench:db": "bun bench/db/cli.ts",
     "bench:test": "bun test bench/test",

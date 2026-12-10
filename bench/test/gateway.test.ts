@@ -11,8 +11,10 @@ test("local relay pins model and actual route, enforces budget, and never return
   const db: RequestObservation[] = [];
   let count = 0;
   const target = mockTargets[0];
-  const upstream = Bun.serve({hostname:"127.0.0.1",port:0, fetch(req) {
+  const upstream = Bun.serve({hostname:"127.0.0.1",port:0, async fetch(req) {
     count++;
+    const payload = await req.json() as {model:string;provider?:string};
+    expect(payload.provider).toBe(target.provider);
     expect(req.headers.get("authorization")).toBe("Bearer fixture-key");
     const route = count === 1 ? "wrong/model" : target.provider+"/"+target.model;
     return new Response('data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\ndata: [DONE]\n\n',{
@@ -20,9 +22,9 @@ test("local relay pins model and actual route, enforces budget, and never return
     });
   }});
   const proxy = startGateway({ socket, mode:"live",key:"fixture-key", baseUrl:upstream.url.origin+"/v1",
-    target,maxRequests:3,maxOutputTokens:64,observations:db,signal:AbortSignal.timeout(5_000) });
+    target,pinProvider:true,maxRequests:3,maxOutputTokens:64,observations:db,signal:AbortSignal.timeout(5_000) });
   const post = (model: string) => fetch("http://benchmark.local/v1/chat/completions",{
-    unix:socket,method:"POST",body:JSON.stringify({model,stream:true,max_tokens:64}),
+    unix:socket,method:"POST",body:JSON.stringify({model,provider:"agent-chose-this",stream:true,max_tokens:64}),
   });
   try {
     expect(existsSync(socket)).toBe(true);

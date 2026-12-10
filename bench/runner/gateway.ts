@@ -40,7 +40,7 @@ function error(status: number, message: string) {
 
 export function startGateway(opts: {
   socket: string; baseUrl: string; key?: string; target: Target; mode: Mode; maxRequests: number;
-  maxOutputTokens: number; origin?: "proxy" | "kilo"; http?: typeof fetch; signal: AbortSignal; observations: RequestObservation[];
+  maxOutputTokens: number; origin?: "proxy" | "kilo"; pinProvider?: boolean; http?: typeof fetch; signal: AbortSignal; observations: RequestObservation[];
 }) {
   let budgetExceeded = false;
   const started = new Map<RequestObservation, number>();
@@ -75,6 +75,10 @@ export function startGateway(opts: {
       if (payload?.model !== opts.target.model || payload.stream !== true || payload.max_tokens !== opts.maxOutputTokens) {
         finish("invalid-request"); return error(400, "Request differs from the benchmark target or budget");
       }
+      // Only the gateway chooses the route. Never accept a provider supplied
+      // by the sandboxed agent or forward it to another gateway by accident.
+      delete payload.provider;
+      if (opts.origin !== "kilo" && opts.pinProvider) payload.provider = opts.target.provider;
       try {
         const headers = { "content-type": "application/json", ...(opts.key ? { authorization: "Bearer " + opts.key } : {}) };
         const endpoint = opts.baseUrl.replace(/\/$/, "") + "/chat/completions";

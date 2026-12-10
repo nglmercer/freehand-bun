@@ -56,20 +56,32 @@ does not add native dependencies to the normal FreeHand binary or dashboard.
 
 ## Rank deployments through your FreeLLMAPI instance
 
-1. Configure [FreeLLMAPI](https://github.com/nglmercer/freellmapiV2) with one
-   enabled deployment per requested model ID. Use models with verified tool
-   support and create an inference API key. Set it as `FREELLMAPI_API_KEY` in
+1. Configure [FreeLLMAPI](https://github.com/nglmercer/freellmapiV2) with the exact
+   deployments you want to test. Use models with verified tool support and create an inference API key. Set it as `FREELLMAPI_API_KEY` in
    the runner's environment; do not put it in JSON or pass it as a command flag.
 2. Copy [the example targets](fixtures/targets.example.json) and fill in exact
    IDs from `/v1/models`. The expected `provider` is the proxy's platform ID
    (for example `custom:1` for a custom provider). Do not use a routing alias
-   such as `auto`, or allow multiple providers for the same requested ID.
+   such as `auto`. The runner pins the pair when `/v1/models` advertises
+   `provider_selection`. An older proxy can only be used for globally unique
+   model IDs, with the expected provider declared and confirmed in the reply.
 3. Optionally copy [the rate-card example](fixtures/rates.example.json).
    Replace every sample value with the rate for the **actual** serving model
    and platform. Rates are USD per million tokens. Record the provider's
    effective date and pricing source.
-4. Start with one task for a real smoke check. Live mode can spend API credits,
-   even for runs that fail, so explicitly opt in.
+4. Probe a selected provider/model first. This sends one short request, does
+   not run the agent, and does not write to the benchmark database. Add
+   `--tools --stream` to check streamed function calling, as used by the harness. Live checks can spend credits,
+   even when they fail; only choose an offer whose terms you accept.
+
+```sh
+bun run bench:probe -- --base-url http://127.0.0.1:3001/v1 \
+  --provider openrouter --model vendor/model-id:free --allow-live --tools --stream
+```
+
+The JSON tells you if the deployment is missing, the proxy cannot select it,
+credentials failed, quota was exhausted, or the upstream API rejected it.
+After a verified probe, start with one benchmark task:
 
 ```sh
 bun run bench -- --mode live --allow-live \
