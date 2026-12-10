@@ -12,7 +12,7 @@ Its Harbor integration also pins transport differently from our SSE runs.
 
 1. **A later provider stall looked like the model ran out of time.** The original
    live smoke reached the deadline waiting for the next response from Muse Ember:
-   its first verified call took 68.6 s; the second had no response headers before
+   its first verified call took 68.6 s; the second had no recorded response headers before
    cancellation. It was counted as a ranked model timeout and the pending request
    was recorded as 0 ms. The Nano/Ultra probes showed the same last-call pattern.
    This does not establish provider root cause (queue, network, inference, or
