@@ -154,18 +154,27 @@ export function startGateway(opts: {
               pending = lines.pop()!;
               for (const line of lines) inspect(line);
               if (inconsistent) throw new Error("Unexpected upstream identity or pricing");
-              if (sawDone) finishStream();
               controller.enqueue(chunk.value);
+              if (sawDone) {
+                finishStream();
+                controller.close();
+                void reader.cancel().catch(() => {});
+              }
             } catch {
-              obs.streamError = true; finish(inconsistent ? "route-error" : "stream-error");
+              if (started.has(obs)) {
+                obs.streamError = true;
+                finish(inconsistent ? "route-error" : "stream-error");
+              }
               await reader.cancel().catch(() => {});
               controller.error(new Error("Benchmark stream interrupted"));
             }
           },
           async cancel(reason) {
             // FreeHand may close a successful stream as soon as it sees DONE.
-            obs.streamError ||= !sawTerminal;
-            finishStream();
+            if (started.has(obs)) {
+              obs.streamError ||= !sawTerminal;
+              finishStream();
+            }
             await reader.cancel(reason).catch(() => {});
           },
         });

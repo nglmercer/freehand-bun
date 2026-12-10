@@ -87,3 +87,28 @@ test("records provider wait while an upstream request is still open", async () =
     expect(relay.snapshot()[0].elapsedMs).toBeGreaterThan(0);
   } finally { cancel.abort(); await result; await relay.server.stop(true); rmSync(dir,{recursive:true,force:true}); }
 });
+
+test("terminal SSE stops the relay even when the provider keeps the socket open", async () => {
+  const dir = mkdtempSync(tmpdir()+"/fhb-sse-done-");
+  const socket = dir+"/a.sock";
+  const records: RequestObservation[] = [];
+  const target = mockTargets[0];
+  let closed = false;
+  const relay = startGateway({socket,baseUrl:"https://unused.example/v1",target,mode:"live",origin:"kilo",
+    maxRequests:1,maxOutputTokens:32,signal:AbortSignal.timeout(1_000),observations:records,
+    http: (async () => new Response(new ReadableStream({
+      start(controller) {
+        const frame = {model:target.model,provider:target.provider,choices:[{delta:{content:"ok"},finish_reason:"stop"}]};
+        controller.enqueue(new TextEncoder().encode("data: "+JSON.stringify(frame)+"\n\ndata: [DONE]\n\n"));
+      },
+      cancel(){closed = true;},
+    }),{headers:{"content-type":"text/event-stream"}})) as typeof fetch,
+  });
+  try {
+    const result = await fetch("http://benchmark.local/v1/chat/completions",{unix:socket,method:"POST",
+      body:JSON.stringify({model:target.model,max_tokens:32,stream:true}),signal:AbortSignal.timeout(1_000)});
+    expect(await result.text()).toContain("[DONE]");
+    expect(closed).toBe(true);
+    expect(relay.snapshot()[0]).toMatchObject({phase:"complete",streamError:false,verified:true});
+  } finally { await relay.server.stop(true); rmSync(dir,{recursive:true,force:true}); }
+});
