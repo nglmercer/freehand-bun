@@ -49,6 +49,9 @@ function summarize(target: Target, tasks: Task[], rows: Attempt[], repeats: numb
       ? "uncached-list" : withCost.some(x => x.pricing?.basis === "uncached-list") ? "mixed"
       : withCost.length ? "reported" : null,
     timeoutCount: rows.filter(x => x.verdict === "timeout").length,
+    providerInterruptedCount: rows.filter(x => x.attribution === "upstream-headers"
+      || x.attribution === "upstream-stream" || x.attribution === "upstream-http").length,
+    upstreamMedianMs: percentile(rows.filter(x => x.upstreamElapsedMs !== undefined).map(x => x.upstreamElapsedMs!),0.5),
     errorCount: rows.filter(x => x.verdict === "agent-error" || x.verdict === "infra-error").length,
     byTask: tasks.map(({ id: taskId }) => {
       const items = accepted.filter(x => x.taskId === taskId);
@@ -68,6 +71,7 @@ export function leaderboard(params: {
       || (a.medianMs ?? Infinity) - (b.medianMs ?? Infinity) || a.id.localeCompare(b.id));
   return {
     schemaVersion: 1 as const,
+    evaluationVersion: p.rows.length && p.rows.every(x => x.evaluationVersion === 2) ? 2 : undefined,
     mode: p.kind === "live" ? "live" : "mock", kind: p.kind,
     generatedAt: new Date().toISOString(),
     harness: { revision: p.revision },

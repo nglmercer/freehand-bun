@@ -1,16 +1,17 @@
 import { benchmarkDb, defaultDatabase } from "../db/store";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import type { Attempt, Mode, Rate, RequestObservation, Settings, Target, Task, Usage, Verdict } from "./contracts";
+import type { Attempt, Mode, Rate, RequestObservation, Settings, Target, Task, Usage } from "./contracts";
 import { baseUrl, bounds, matchingRate, readRates, readTargets } from "./config";
 import { proxyFixture } from "./fixture";
 import { kiloCatalog, kiloFreeBase, kiloFreeRates, kiloTargets } from "./kilo";
 import { startGateway } from "./gateway";
 import { mockTargets, startMock } from "./mock";
-import { agentEntry, jailBun, prepareWorkspace, runChild, sandbox } from "./sandbox";
+import { agentEntry, jailBun, prepareWorkspace, runChild, sandbox, workspaceCli } from "./sandbox";
+import { scoreAttempt } from "./verdict";
 import { estimateCost, leaderboard } from "./summary";
 import { moduleSource, suiteId, suiteVersion, tasks } from "./suite";
 
@@ -23,6 +24,7 @@ const help = [
   "  --tasks IDS         Optional comma-separated subset (default: all 12)",
   "  --repeats N         Attempts per task × model (default: 3)",
   "  --timeout-ms N      Agent deadline (default: 90000)",
+  "  --profile standard|bash-only  Model-facing tool profile (default: standard)",
   "  --max-turns N       Harness turn cap (default: 12)",
   "  --max-requests N    Network calls per attempt (default: 16)",
   "  --max-output-tokens N  Per-call output cap (default: 2048)",
@@ -32,7 +34,7 @@ const help = [
 ].join("\n");
 
 const { values } = parseArgs({ args: process.argv.slice(2).filter((x,i) => !(i===0 && x==="--")), options: {
-  mode:{type:"string"}, out:{type:"string"}, db:{type:"string"}, tasks:{type:"string"}, repeats:{type:"string"},
+  mode:{type:"string"}, out:{type:"string"}, db:{type:"string"}, tasks:{type:"string"}, repeats:{type:"string"}, profile:{type:"string"},
   "timeout-ms":{type:"string"}, "max-turns":{type:"string"}, "max-requests":{type:"string"},
   "max-output-tokens":{type:"string"}, "allow-live":{type:"boolean"}, "base-url":{type:"string"},
   "kilo-free":{type:"boolean"}, models:{type:"string"}, rates:{type:"string"}, help:{type:"boolean"},
@@ -51,20 +53,28 @@ export function order(targets: Target[], selected: Task[], repeats: number) {
     targets.map((_,i) => ({target:targets[(i+j+r)%targets.length],task,repeat:r+1})))).flat();
 }
 
-async function verify(task: Task, workspace: string, bun: string) {
+export async function verify(task: Task, workspace: string, bun: string) {
   let checksPassed = 0;
   const start = performance.now();
   try {
     const file = lstatSync(workspace + "/task.mjs");
-    if (!file.isFile() || file.isSymbolicLink() || file.size > 1_000_000) return { checksPassed, ms:0 };
+    if (!file.isFile() || file.size > 1_000_000) return { checksPassed, ms:0 };
+    if (task.category === "CLI") {
+      const cli = workspace + "/cli.mjs";
+      const entry = lstatSync(cli);
+      if (!entry.isFile() || entry.size !== Buffer.byteLength(workspaceCli) || readFileSync(cli,"utf8") !== workspaceCli) {
+        return { checksPassed, ms:0 };
+      }
+    }
   } catch { return { checksPassed, ms:0 }; }
   for (const c of task.checks) {
-    const entry = task.category === "CLI" ? "/workspace/cli.mjs" : "/runtime/verify.mjs";
-    const p = await runChild(sandbox([jailBun,entry], { bun, workspace, driver }),
-      2_500, JSON.stringify(c.input), undefined, true);
+    const p = await runChild(sandbox([jailBun,"/runtime/verify.mjs",task.category === "CLI" ? "cli" : "module"],
+      { bun, workspace, driver }), 2_500, JSON.stringify(c.input), undefined, true);
+    const marker = "FREEHAND_VERIFIER_READY\n";
+    if (!p.stdout.startsWith(marker)) return { checksPassed:null, ms:Math.round(performance.now()-start) };
     if (p.code !== 0 || p.timedOut) continue;
     try {
-      if (isDeepStrictEqual(JSON.parse(p.stdout), c.output)) checksPassed++;
+      if (isDeepStrictEqual(JSON.parse(p.stdout.slice(marker.length)), c.output)) checksPassed++;
     } catch {}
   }
   return { checksPassed, ms:Math.round(performance.now()-start) };
@@ -89,11 +99,12 @@ async function attempt(opts: {
   mkdirSync(session);
   const { task, settings, target, mode } = opts;
   const startedAt = new Date().toISOString();
-  const requests: RequestObservation[] = [];
+  const observations: RequestObservation[] = [];
+  let stoppedRequests: RequestObservation[] | undefined;
   const controller = new AbortController();
   const gateway = startGateway({ socket: socketDir+"/api.sock", baseUrl:opts.url, key:opts.key,
     target, mode, origin:opts.origin, maxRequests:settings.maxRequests, maxOutputTokens:settings.maxOutputTokens,
-    observations:requests, signal:controller.signal });
+    observations, signal:controller.signal });
   try {
     prepareWorkspace(workspace, moduleSource(task.starter));
     writeFileSync(session + "/task.md", [
@@ -101,9 +112,17 @@ async function attempt(opts: {
       "Work in /workspace. Edit task.mjs; preserve its exported run function and use only built-in JavaScript.",
       "cli.mjs reads one JSON argument from stdin and prints the result. Do not change the CLI or hardcode examples.",
     ].join("\n"));
+    if (settings.profile === "bash-only") {
+      writeFileSync(session + "/prompt.md", [
+        "You are a coding agent. Work in /workspace using bash to complete the task.",
+        "Use the shell to inspect, edit and test files. Set a command timeout when needed.",
+        "Your editable conversation is at {transcript_path}; keep only relevant history.",
+        "Return a final reply without a tool call when your changes are ready.",
+      ].join("\n"));
+    }
     writeFileSync(session + "/config.json", JSON.stringify({
       model:target.model, provider:"openai-chat", api_base:"http://benchmark.local/v1", api_key_env:"",
-      stream:true, prompt_cache_key:false, parallel_tool_calls:false, keep_reasoning_items:false,
+      tool_profile:settings.profile, stream:true, prompt_cache_key:false, parallel_tool_calls:false, keep_reasoning_items:false,
       workdir:"/workspace", shell_environment_policy:{inherit:"core"}, terminal_max_sessions:1,
       bash_timeout_s:10, terminal_no_change_timeout_s:10, terminal_max_output_bytes:250_000,
       max_turns:settings.maxTurns, max_output_tokens:settings.maxOutputTokens,
@@ -112,29 +131,37 @@ async function attempt(opts: {
     }));
     const result = await runChild(sandbox([jailBun,agentEntry,"--jsonl","--no-context"], {
       bun:opts.bun, runtime:opts.runtime, workspace, session, socketDir,
-    }), settings.timeoutMs, undefined, () => controller.abort());
+    }), settings.timeoutMs, undefined, () => {
+      // Capture the in-flight phase before cancellation mutates transport state.
+      stoppedRequests = gateway.snapshot();
+      controller.abort();
+    });
+    const requests = stoppedRequests ?? gateway.snapshot();
+    controller.abort();
     await gateway.server.stop(true);
-    const verifier = result.timedOut ? null : await verify(task, workspace, opts.bun);
-    const checksPassed = verifier?.checksPassed ?? 0;
-    const hasGoodRoute = requests.some(x => x.verified);
-    const routeIssue = requests.some(x => x.status !== null &&
-      (x.fallbackAttempts !== 0 || (x.status >= 200 && x.status < 300 && !x.verified)));
-    const upstreamError = requests.some(x => x.status === null || x.status >= 400 || x.streamError);
-    const verdict: Verdict = routeIssue ? "unverified"
-      : result.timedOut ? hasGoodRoute ? "timeout" : "unverified"
-      : upstreamError ? "infra-error"
-      : !hasGoodRoute ? "infra-error"
-      : gateway.budgetExceeded() || result.code !== 0 ? "agent-error"
-      : checksPassed === task.checks.length ? "pass" : "fail";
-    // Timeouts count once the route is known. Transport failures and
-    // unverified routes invalidate the model entry rather than raising its score.
-    const ranked = !["unverified","infra-error"].includes(verdict);
+    const verifier = await verify(task, workspace, opts.bun);
+    const checksPassed = verifier.checksPassed;
+    let agentStatus: string | null = null;
+    const states = ["running","done","finished","error","context_full","stopped_refusal","stopped_max_turns",
+      "stopped_max_cost","stopped_usage_limit","stopped_cancelled"];
+    try {
+      const meta = session + "/.state/meta.json";
+      const stat = lstatSync(meta);
+      if (stat.isFile() && stat.size <= 16_384 && realpathSync(meta) === meta) {
+        const status = JSON.parse(readFileSync(meta,"utf8")).status;
+        if (states.includes(status)) agentStatus = status;
+      }
+    } catch {}
+    const evaluation = scoreAttempt({
+      requests,timedOut:result.timedOut,budgetExceeded:gateway.budgetExceeded(),exitCode:result.code,
+      checksPassed,checksTotal:task.checks.length,agentStatus,
+    });
     const usage = totals(requests);
     const rate = matchingRate(opts.rates,target,startedAt);
     return {
       schemaVersion:1, mode, suiteVersion, harnessRevision:opts.revision, transport:opts.origin === "kilo" ? "kilo-free" : mode === "mock" ? "local-mock" : "freellmapi", target, taskId:task.id,
       repeat:opts.repeat, startedAt, durationMs:result.durationMs, verifierMs:verifier?.ms ?? null,
-      verdict, ranked, checksPassed, checksTotal:task.checks.length, exitCode:result.code, requests,
+      ...evaluation, evaluationVersion:2, agentStatus, upstreamElapsedMs:requests.reduce((n,q)=>n+q.elapsedMs,0), checksPassed:checksPassed ?? 0, checksTotal:task.checks.length, exitCode:result.code, requests,
       usage, estimatedCostUsd: usage && rate ? estimateCost(usage,rate) : null,
       pricing: rate ? {source:rate.source,effectiveAt:rate.effectiveAt,basis:rate.cachePolicy ?? "reported"} : null,
     };

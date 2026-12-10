@@ -73,6 +73,8 @@ export async function parseSse(res: Response, resetIdle: () => void): Promise<Di
     } catch {
       return;
     }
+    // Reset only on semantic SSE data, not blank frames, keepalives or junk.
+    resetIdle();
     runtime.provider.digestStreamEvent(state, currentEvent, parsed);
   };
 
@@ -94,22 +96,28 @@ export async function parseSse(res: Response, resetIdle: () => void): Promise<Di
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      resetIdle();
+      // Heartbeats alone cannot prove the model is making progress.
       buffer += decoder.decode(value, { stream: true });
       let newlineIndex: number;
       while ((newlineIndex = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, newlineIndex);
         buffer = buffer.slice(newlineIndex + 1);
         handleLine(line);
+        if (state.sawDone) break;
       }
+      if (state.sawDone) break;
     }
-    buffer += decoder.decode();
-    if (buffer.length > 0) handleLine(buffer);
-    dispatch();
+    if (!state.sawDone) {
+      buffer += decoder.decode();
+      if (buffer.length > 0) handleLine(buffer);
+      dispatch();
+    }
   } catch (error) {
+    void reader.cancel().catch(() => {});
     if (error instanceof StreamFailure || error instanceof StreamInterrupted) throw error;
     throw new StreamInterrupted(`stream interrupted: ${String(error)}`);
   }
 
+  if (state.sawDone) void reader.cancel().catch(() => {});
   return runtime.provider.digestStreamDone(state);
 }

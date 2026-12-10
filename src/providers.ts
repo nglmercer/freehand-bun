@@ -381,6 +381,8 @@ export function chatProvider(): Provider {
       return out;
     },
     digestStreamEvent(state: JsonObject, _eventName: string, data: JsonObject): void {
+      const embedded = failureFromEmbeddedError(data);
+      if (embedded) throw embedded;
       state.sawAny = true;
       if (data.usage) state.usage = data.usage;
       for (const choice of data.choices || []) {
@@ -408,7 +410,7 @@ export function chatProvider(): Provider {
       }
     },
     digestStreamDone(state: JsonObject): Digest {
-      if (!state.sawAny || (!state.finishReason && !state.sawDone)) {
+      if (!state.sawAny || !state.finishReason) {
         throw new StreamInterrupted("chat stream ended before its final chunk");
       }
       const toolCalls = [...state.toolCalls.entries()]

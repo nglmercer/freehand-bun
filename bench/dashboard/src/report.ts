@@ -20,6 +20,9 @@ export interface ModelResult {
   passed: number
   attempts: number
   excluded?: number
+  timeoutCount?: number
+  providerInterruptedCount?: number
+  upstreamMedianMs?: number | null
   passRate: number | null
   medianMs: number | null
   p90Ms: number | null
@@ -33,12 +36,13 @@ export interface ModelResult {
 
 export interface Report {
   schemaVersion: 1
+  evaluationVersion?: number
   mode: 'live'
   kind?: 'live'
   suite: { id: string; version: string; tasks: Task[] }
   generatedAt: string
   harness: { revision: string }
-  settings: { repeats: number; timeoutMs: number; maxTurns: number; maxRequests: number }
+  settings: { profile?: "standard" | "bash-only"; repeats: number; timeoutMs: number; maxTurns: number; maxRequests: number }
   models: ModelResult[]
 }
 
@@ -71,6 +75,7 @@ function rate(value: unknown): value is number {
 /** Validate only the versioned public contract; allow additive exporter fields. */
 export function parseReport(value: unknown): Report {
   requireValue(record(value) && value.schemaVersion === 1, 'Expected a schema version 1 leaderboard.')
+  requireValue(value.evaluationVersion === undefined || value.evaluationVersion === 2, 'Unsupported scoring version.')
   requireValue(value.mode === 'live' && (value.kind === undefined || value.kind === 'live'),
     'Only live benchmark reports are accepted.')
   requireValue(nonblank(value.generatedAt) && Number.isFinite(Date.parse(value.generatedAt)), 'The report date is invalid.')
@@ -99,7 +104,9 @@ export function parseReport(value: unknown): Report {
     modelIds.add(model.id)
     requireValue(count(model.attempts) && count(model.passed) && model.passed <= model.attempts
       && (model.passRate === null || rate(model.passRate)) && rate(model.usageCoverage), 'Model scores are invalid.')
-    requireValue(model.excluded === undefined || count(model.excluded), 'The excluded attempt count is invalid.')
+    requireValue([model.excluded, model.timeoutCount, model.providerInterruptedCount].every(x => x === undefined || count(x)),
+      'The excluded attempt count or diagnostic counts are invalid.')
+    requireValue(model.upstreamMedianMs == null || finite(model.upstreamMedianMs), 'Upstream time is invalid.')
     for (const key of ['medianMs', 'p90Ms', 'costPerAttemptUsd', 'costPerSolvedUsd']) {
       requireValue(model[key] === null || finite(model[key]), 'Model timing or price values are invalid.')
     }

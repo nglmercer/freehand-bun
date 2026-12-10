@@ -51,7 +51,7 @@ export async function runChild(args: string[], timeMs: number, input?: string, o
       if (bytes > 65_536) {
         try { child.kill("SIGKILL"); } catch {}
         await reader.cancel();
-        return "";
+        return out;
       }
       out += decoder.decode(chunk.value, { stream: true });
     }
@@ -62,12 +62,14 @@ export async function runChild(args: string[], timeMs: number, input?: string, o
   } finally { clearTimeout(timer); }
 }
 
+export const workspaceCli = [
+  'import {run} from "./task.mjs";',
+  'const input = JSON.parse(await Bun.stdin.text());',
+  'console.log(JSON.stringify(await run(input)));',
+].join("\n") + "\n";
+
 export function prepareWorkspace(dir: string, source: string) {
   mkdirSync(dir);
   writeFileSync(dir + "/task.mjs", source);
-  writeFileSync(dir + "/cli.mjs", [
-    'import {run} from "./task.mjs";',
-    'const input = JSON.parse(await Bun.stdin.text());',
-    'console.log(JSON.stringify(await run(input)));',
-  ].join("\n") + "\n");
+  writeFileSync(dir + "/cli.mjs",workspaceCli);
 }

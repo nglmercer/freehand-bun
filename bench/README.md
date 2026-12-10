@@ -92,8 +92,9 @@ provider-side reasoning and temperature settings fixed and record the deployment
 
 - **Quality** is passed attempts divided by scored attempts. The grader runs
   hidden inputs in a separate read-only workspace after the agent exits. Success
-  requires all checks; a zero exit code alone does not pass. A verified-route
-  timeout counts as failure without running the verifier. Infrastructure failures
+  requires all checks; a zero exit code alone does not pass. An agent deadline
+  does not skip verification of the final workspace. An upstream stall at the
+  deadline does not count against model quality. Infrastructure failures
   and wrong/unconfirmed routes stay in JSONL and make that model unranked for the
   matrix. They are not silently counted as passes or model failures.
 - **Routing** requires every successful chat response to match
@@ -138,3 +139,10 @@ provider-side reasoning and temperature settings fixed and record the deployment
 The initial suite is a practical baseline, not a general intelligence score.
 It intentionally starts with dependency-free JS bug fixes, data transforms and
 CLI behavior so all models see the same reproducible tasks.
+
+## Compare harness profiles
+
+Use `--profile standard` (default) and `--profile bash-only` on the same
+model, task selection, and budgets, in separate runs. Each export identifies
+the profile and scoring version. See the [harness audit](HARNESS-AUDIT.md)
+for the differences from Microsoft FreeHand and how to read upstream failures.

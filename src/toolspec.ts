@@ -1,3 +1,4 @@
+import { runtime } from "./state";
 import type { JsonObject } from "./types";
 
 const META_PROPERTIES: JsonObject = {
@@ -128,8 +129,25 @@ export const CORE_TOOL_SPECS: JsonObject[] = [
   FINISH_TOOL_SPEC,
 ];
 
+const BASH_ONLY_SPEC: JsonObject = {
+  name: "bash",
+  description: "Run one shell command and return its output. Each command has its own process.",
+  parameters: {
+    type: "object", required: ["command"], additionalProperties: false,
+    properties: {
+      command: { type: "string" },
+      timeout_s: { type: "number", minimum: 1, maximum: 86400,
+        description: "Seconds to wait for the command before terminating it." },
+    },
+  },
+};
+
+function exposedTools() {
+  return runtime.cfg.tool_profile === "bash-only" ? [BASH_ONLY_SPEC] : CORE_TOOL_SPECS;
+}
+
 export function responsesToolSchemas(): JsonObject[] {
-  return CORE_TOOL_SPECS.map((tool) => ({
+  return exposedTools().map((tool) => ({
     type: "function",
     name: tool.name,
     description: tool.description,
@@ -138,7 +156,7 @@ export function responsesToolSchemas(): JsonObject[] {
 }
 
 export function chatToolSchemas(): JsonObject[] {
-  return CORE_TOOL_SPECS.map((tool) => ({
+  return exposedTools().map((tool) => ({
     type: "function",
     function: {
       name: tool.name,

@@ -265,6 +265,7 @@ function taskClass(model: ModelResult, taskId: string): string {
           <p><strong v-if="allTasks.length === 1">Smoke test · 1 task · </strong>{{ comparableCount }} comparable configurations<span v-if="excludedCount"> · {{ excludedCount }} excluded attempts</span> · {{ source }}</p>
           <span class="report-date">{{ report.suite.id }} v{{ report.suite.version }} · {{ dateStamp }} UTC</span>
         </div>
+        <p v-if="!report.evaluationVersion" class="chart-note">Legacy scoring: some timeouts may include provider delays.</p>
 
         <section class="comparison" aria-labelledby="comparison-title">
           <div class="section-heading">
@@ -345,7 +346,10 @@ function taskClass(model: ModelResult, taskId: string): string {
                     <span class="model-provider">{{ row.provider }}</span>
                   </th>
                   <td><strong>{{ percent(row.passRate) }}</strong><span class="secondary">{{ row.passed }} / {{ row.attempts }}</span><span v-if="!currentTask && row.excluded" class="secondary">{{ row.excluded }} excluded</span></td>
-                  <td>{{ elapsed(row.medianMs) }}</td>
+                  <td>{{ elapsed(row.medianMs) }}
+                    <span v-if="!currentTask && row.timeoutCount" class="secondary">{{ row.timeoutCount }} agent {{ row.timeoutCount === 1 ? 'timeout' : 'timeouts' }}</span>
+                    <span v-if="!currentTask && row.providerInterruptedCount" class="secondary">{{ row.providerInterruptedCount }} provider {{ row.providerInterruptedCount === 1 ? 'failure' : 'failures' }}</span>
+                  </td>
                   <td v-if="!currentTask">{{ elapsed(row.p90Ms) }}</td>
                   <td v-if="!currentTask" :class="{ unknown: row.costPerAttemptUsd === null }">{{ dollars(row.costPerAttemptUsd) }}<span
                     v-if="row.costPerAttemptUsd !== null && (row.pricingBasis === 'uncached-list' || row.pricingBasis === 'mixed')"
@@ -402,6 +406,7 @@ function taskClass(model: ModelResult, taskId: string): string {
             <div><dt>Harness</dt><dd>{{ report.harness.revision.slice(0, 12) }}</dd></div>
             <div><dt>Repeats</dt><dd>{{ report.settings.repeats }}</dd></div>
             <div><dt>Timeout</dt><dd>{{ elapsed(report.settings.timeoutMs) }}</dd></div>
+            <div v-if="report.settings.profile"><dt>Profile</dt><dd>{{ report.settings.profile }}</dd></div>
             <div><dt>Max turns</dt><dd>{{ report.settings.maxTurns }}</dd></div>
             <div><dt>Max requests</dt><dd>{{ report.settings.maxRequests }}</dd></div>
           </dl>

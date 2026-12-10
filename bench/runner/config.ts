@@ -63,7 +63,10 @@ export function bounds(values: Record<string, string | boolean | undefined>): Se
     if (!Number.isSafeInteger(v) || v < min || v > max) throw new Error("--"+key+" must be between "+min+" and "+max);
     return v;
   };
+  const profile = values.profile ?? "standard";
+  if (profile !== "standard" && profile !== "bash-only") throw new Error("Invalid --profile");
   return {
+    profile,
     repeats: int("repeats",3,1,15), timeoutMs: int("timeout-ms",90_000,100,900_000),
     maxTurns: int("max-turns",12,1,60), maxRequests: int("max-requests",16,1,100),
     maxOutputTokens: int("max-output-tokens",2048,16,32000),

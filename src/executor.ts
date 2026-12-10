@@ -59,10 +59,12 @@ export function toolResources(call: ToolCall, args: JsonObject): string[] {
 
 export async function executeTool(call: ToolCall, args: JsonObject, outputPath: string): Promise<ToolExecutionResult> {
   try {
+    if (runtime.cfg.tool_profile === "bash-only" && call.name !== "bash") {
+      return { text:"This tool is not available in the bash-only profile",isError:true };
+    }
     if (call.name === "terminal") return await runTerminalTool(args, outputPath);
     if (call.name === "bash") {
-      // Compatibility with sessions and prompts created before the OpenHands-style
-      // terminal tool existed. New model requests expose only `terminal`.
+      // Explicit bash-only profile and compatibility with older sessions.
       const text = await runBashTool(args, outputPath);
       return {
         text,
