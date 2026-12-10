@@ -215,3 +215,10 @@ See [docs/architecture.md](docs/architecture.md) for implementation notes.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Model benchmark
+
+Run the offline comparison with `bun run bench -- --mode mock`, then import
+`leaderboard.json` into the separate Vue/Vite dashboard. The runner can also
+compare real models through FreeLLMAPI. See the [benchmark guide](bench/README.md)
+for isolation requirements, scoring, and the JSON export.

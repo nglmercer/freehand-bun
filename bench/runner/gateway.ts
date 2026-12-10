@@ -1,0 +1,117 @@
+import type { Mode, RequestObservation, Target, Usage } from "./contracts";
+
+const nonnegative = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) >= 0;
+export function readUsage(value: any): Usage | null {
+  if (!value || !nonnegative(value.prompt_tokens) || !nonnegative(value.completion_tokens)) return null;
+  const cachedInput = value.prompt_tokens_details?.cached_tokens ?? value.prompt_cache_hit_tokens ?? null;
+  const cacheWrite = value.prompt_tokens_details?.cache_write_tokens ?? null;
+  if ((cachedInput !== null && !nonnegative(cachedInput)) || (cacheWrite !== null && !nonnegative(cacheWrite))
+    || (cachedInput ?? 0) + (cacheWrite ?? 0) > value.prompt_tokens) return null;
+  return { input: value.prompt_tokens, cachedInput, cacheWrite, output: value.completion_tokens };
+}
+
+export function inspectChunk(line: string, observation: RequestObservation, t0: number, mode: Mode) {
+  if (!line.startsWith("data:")) return;
+  let frame;
+  try { frame = JSON.parse(line.slice(5).trim()); } catch { return; }
+  if (!frame || typeof frame !== "object") return;
+  if (frame.error) observation.streamError = true;
+  if (observation.firstOutputMs === null && Array.isArray(frame.choices) && frame.choices.some((choice: any) => {
+    const d = choice?.delta;
+    return d && (d.content || d.tool_calls?.length || d.reasoning_content || d.reasoning || d.refusal);
+  })) observation.firstOutputMs = Math.round(performance.now() - t0);
+  const usage = readUsage(frame.usage);
+  if (!usage) return;
+  // FreeLLMAPI currently emits a trailing stop frame with estimated counters.
+  // Keep an upstream usage-only frame if present; don't price proxy estimates.
+  const estimate = mode !== "mock" && !(
+    (Array.isArray(frame.choices) && frame.choices.length === 0) || frame.usage.source === "provider"
+  );
+  if (!estimate || observation.usageSource !== "provider") {
+    observation.usage = usage;
+    observation.usageSource = estimate ? "proxy-estimate" : "provider";
+  }
+}
+
+function error(status: number, message: string) {
+  return Response.json({ error: { message, type: "benchmark_error" } }, { status });
+}
+
+export function startGateway(opts: {
+  socket: string; baseUrl: string; key?: string; target: Target; mode: Mode; maxRequests: number;
+  maxOutputTokens: number; signal: AbortSignal; observations: RequestObservation[];
+}) {
+  let budgetExceeded = false;
+  const server = Bun.serve({
+    unix: opts.socket,
+    maxRequestBodySize: 2_000_000,
+    async fetch(req) {
+      if (req.method !== "POST" || new URL(req.url).pathname !== "/v1/chat/completions") return error(404, "Not found");
+      if (opts.observations.length >= opts.maxRequests) {
+        budgetExceeded = true;
+        return error(429, "Benchmark request budget exhausted");
+      }
+      const t0 = performance.now();
+      const obs: RequestObservation = { status:null, route:null, fallbackAttempts:null, verified:false,
+        elapsedMs:0, firstOutputMs:null, usage:null, usageSource:"missing", streamError:false };
+      opts.observations.push(obs);
+      const finish = () => { obs.elapsedMs = Math.round(performance.now() - t0); };
+      let payload: any;
+      try { payload = await req.json(); } catch { finish(); return error(400, "Invalid request JSON"); }
+      if (payload?.model !== opts.target.model || payload.stream !== true || payload.max_tokens !== opts.maxOutputTokens) {
+        finish(); return error(400, "Request differs from the benchmark target or budget");
+      }
+      try {
+        const headers = { "content-type": "application/json", ...(opts.key ? { authorization: "Bearer " + opts.key } : {}) };
+        const res = await fetch(opts.baseUrl.replace(/\/$/, "") + "/chat/completions", {
+          method: "POST", body: JSON.stringify(payload), headers, signal: opts.signal, redirect: "error",
+        });
+        obs.status = res.status;
+        const expected = opts.target.provider + "/" + opts.target.model;
+        const route = res.headers.get("x-routed-via");
+        obs.route = route === expected ? route : route ? "(unexpected route)" : null;
+        const fallbacks = res.headers.get("x-fallback-attempts");
+        obs.fallbackAttempts = !fallbacks ? 0 : /^\d{1,4}$/.test(fallbacks) ? Number(fallbacks) : null;
+        obs.verified = res.ok && obs.route === expected && obs.fallbackAttempts === 0;
+        if (!res.ok || !obs.verified || !res.body || !res.headers.get("content-type")?.includes("text/event-stream")) {
+          if (res.ok) obs.verified = false;
+          void res.body?.cancel().catch(() => {});
+          finish(); return error(res.ok ? 502 : res.status, res.ok ? "Missing or unexpected benchmark route" : "Upstream HTTP error");
+        }
+        const decoder = new TextDecoder();
+        let pending = "";
+        let bytes = 0;
+        const reader = res.body.getReader();
+        const body = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            try {
+              const chunk = await reader.read();
+              if (chunk.done) {
+                pending += decoder.decode();
+                if (pending) inspectChunk(pending, obs, t0, opts.mode);
+                finish(); controller.close(); return;
+              }
+              bytes += chunk.value.byteLength;
+              if (bytes > 8_000_000) throw new Error("Response limit");
+              pending += decoder.decode(chunk.value, { stream:true });
+              const lines = pending.split("\n");
+              pending = lines.pop()!;
+              for (const line of lines) inspectChunk(line, obs, t0, opts.mode);
+              controller.enqueue(chunk.value);
+            } catch {
+              obs.streamError = true; finish();
+              await reader.cancel().catch(() => {});
+              controller.error(new Error("Benchmark stream interrupted"));
+            }
+          },
+          async cancel(reason) { obs.streamError = true; finish(); await reader.cancel(reason).catch(() => {}); },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      } catch {
+        finish();
+        return error(502, "Benchmark upstream unavailable");
+      }
+    },
+  });
+  return { server, budgetExceeded: () => budgetExceeded };
+}

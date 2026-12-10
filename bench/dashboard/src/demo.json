@@ -1,0 +1,352 @@
+{
+  "schemaVersion": 1,
+  "mode": "mock",
+  "generatedAt": "2026-12-10T00:00:00.000Z",
+  "suite": {
+    "id": "coding-core",
+    "version": "1.0.0",
+    "tasks": [
+      {
+        "id": "repair-csv",
+        "title": "Repair quoted CSV fields",
+        "category": "Bug fixes"
+      },
+      {
+        "id": "sort-notes",
+        "title": "Make note ordering stable",
+        "category": "Bug fixes"
+      },
+      {
+        "id": "empty-config",
+        "title": "Handle an empty config file",
+        "category": "Bug fixes"
+      },
+      {
+        "id": "dedupe-rows",
+        "title": "Deduplicate records by key",
+        "category": "Data"
+      },
+      {
+        "id": "group-orders",
+        "title": "Group orders by day",
+        "category": "Data"
+      },
+      {
+        "id": "merge-inventory",
+        "title": "Merge inventory snapshots",
+        "category": "Data"
+      },
+      {
+        "id": "count-command",
+        "title": "Add a count command",
+        "category": "CLI"
+      },
+      {
+        "id": "diff-summary",
+        "title": "Add a diff summary",
+        "category": "CLI"
+      },
+      {
+        "id": "validate-args",
+        "title": "Validate command arguments",
+        "category": "CLI"
+      },
+      {
+        "id": "json-output",
+        "title": "Add a JSON output option",
+        "category": "CLI"
+      },
+      {
+        "id": "readme-generator",
+        "title": "Generate a README index",
+        "category": "Automation"
+      },
+      {
+        "id": "normalize-tags",
+        "title": "Normalize frontmatter tags",
+        "category": "Automation"
+      }
+    ]
+  },
+  "harness": {
+    "revision": "sample-fixture"
+  },
+  "settings": {
+    "repeats": 3,
+    "timeoutMs": 120000,
+    "maxTurns": 20,
+    "maxRequests": 30
+  },
+  "models": [
+    {
+      "id": "cedar",
+      "label": "Cedar",
+      "provider": "Synthetic demo",
+      "model": "cedar",
+      "passed": 32,
+      "attempts": 36,
+      "passRate": 0.8888888888888888,
+      "medianMs": 38200,
+      "p90Ms": 69000,
+      "costPerAttemptUsd": 0.042,
+      "costPerSolvedUsd": 0.04725,
+      "usageCoverage": 1,
+      "pricingCoverage": 1.0,
+      "ranked": true,
+      "byTask": [
+        {
+          "taskId": "repair-csv",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 35200
+        },
+        {
+          "taskId": "sort-notes",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 39200
+        },
+        {
+          "taskId": "empty-config",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 32200
+        },
+        {
+          "taskId": "dedupe-rows",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 46200
+        },
+        {
+          "taskId": "group-orders",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 42200
+        },
+        {
+          "taskId": "merge-inventory",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 38200
+        },
+        {
+          "taskId": "count-command",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 47200
+        },
+        {
+          "taskId": "diff-summary",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 29200
+        },
+        {
+          "taskId": "validate-args",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 31200
+        },
+        {
+          "taskId": "json-output",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 43200
+        },
+        {
+          "taskId": "readme-generator",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 40200
+        },
+        {
+          "taskId": "normalize-tags",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 37200
+        }
+      ]
+    },
+    {
+      "id": "flint",
+      "label": "Flint",
+      "provider": "Synthetic demo",
+      "model": "flint",
+      "passed": 27,
+      "attempts": 36,
+      "passRate": 0.75,
+      "medianMs": 21400,
+      "p90Ms": 34800,
+      "costPerAttemptUsd": 0.025,
+      "costPerSolvedUsd": 0.03333333333333333,
+      "usageCoverage": 1,
+      "pricingCoverage": 1.0,
+      "ranked": true,
+      "byTask": [
+        {
+          "taskId": "repair-csv",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 18400
+        },
+        {
+          "taskId": "sort-notes",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 22400
+        },
+        {
+          "taskId": "empty-config",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 15400
+        },
+        {
+          "taskId": "dedupe-rows",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 29400
+        },
+        {
+          "taskId": "group-orders",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 25400
+        },
+        {
+          "taskId": "merge-inventory",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 21400
+        },
+        {
+          "taskId": "count-command",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 30400
+        },
+        {
+          "taskId": "diff-summary",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 12400
+        },
+        {
+          "taskId": "validate-args",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 14400
+        },
+        {
+          "taskId": "json-output",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 26400
+        },
+        {
+          "taskId": "readme-generator",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 23400
+        },
+        {
+          "taskId": "normalize-tags",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 20400
+        }
+      ]
+    },
+    {
+      "id": "quill",
+      "label": "Quill",
+      "provider": "Synthetic demo",
+      "model": "quill",
+      "passed": 26,
+      "attempts": 36,
+      "passRate": 0.7222222222222222,
+      "medianMs": 27300,
+      "p90Ms": 51000,
+      "costPerAttemptUsd": null,
+      "costPerSolvedUsd": null,
+      "usageCoverage": 0.91,
+      "pricingCoverage": 0.0,
+      "ranked": true,
+      "byTask": [
+        {
+          "taskId": "repair-csv",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 24300
+        },
+        {
+          "taskId": "sort-notes",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 28300
+        },
+        {
+          "taskId": "empty-config",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 21300
+        },
+        {
+          "taskId": "dedupe-rows",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 35300
+        },
+        {
+          "taskId": "group-orders",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 31300
+        },
+        {
+          "taskId": "merge-inventory",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 27300
+        },
+        {
+          "taskId": "count-command",
+          "passed": 3,
+          "attempts": 3,
+          "medianMs": 36300
+        },
+        {
+          "taskId": "diff-summary",
+          "passed": 1,
+          "attempts": 3,
+          "medianMs": 18300
+        },
+        {
+          "taskId": "validate-args",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 20300
+        },
+        {
+          "taskId": "json-output",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 32300
+        },
+        {
+          "taskId": "readme-generator",
+          "passed": 2,
+          "attempts": 3,
+          "medianMs": 29300
+        },
+        {
+          "taskId": "normalize-tags",
+          "passed": 1,
+          "attempts": 3,
+          "medianMs": 26300
+        }
+      ]
+    }
+  ]
+}

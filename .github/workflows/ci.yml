@@ -23,3 +23,46 @@ jobs:
       - run: bun run check
 
       - run: bun run build:all
+
+  benchmark:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: bench/dashboard/package-lock.json
+
+      - name: Install isolated runner dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap util-linux
+          # Hosted Ubuntu images can block nested user namespaces via AppArmor.
+          # This runner is ephemeral; do not change this setting on dev machines.
+          if ! bwrap --unshare-all --unshare-user --disable-userns --ro-bind / / -- /bin/true; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Run offline matrix and verify output
+        run: |
+          bun run bench -- --mode mock --tasks stable-unique,sort-rows --repeats 1 --out bench/results/ci
+          jq -e '(.mode == "mock") and ([.models[].attempts] | add == 6) and ([.models[].excluded] | add == 0)' bench/results/ci/leaderboard.json
+
+      - name: Run pinned local proxy against a mock upstream
+        run: |
+          cargo build --locked --manifest-path bench/proxy-fixture/Cargo.toml
+          FREEHAND_PROXY_FIXTURE="$PWD/bench/proxy-fixture/target/debug/freehand-benchmark-proxy" \
+            bun run bench -- --mode proxy-mock --tasks stable-unique --repeats 1 --out bench/results/ci-proxy
+          jq -e '(.kind == "proxy-mock") and ([.models[].attempts] | add == 3) and ([.models[].excluded] | add == 0)' bench/results/ci-proxy/leaderboard.json
+
+      - run: npm ci --prefix bench/dashboard
+      - run: npm run build --prefix bench/dashboard
+      - run: npx playwright install --with-deps chromium
+        working-directory: bench/dashboard
+      - run: npm test --prefix bench/dashboard

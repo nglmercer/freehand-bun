@@ -1,0 +1,14 @@
+[
+  {
+    "id": "model-a",
+    "label": "Model A",
+    "provider": "replace-with-exact-proxy-platform",
+    "model": "replace-with-model-id-from-v1-models"
+  },
+  {
+    "id": "model-b",
+    "label": "Model B",
+    "provider": "replace-with-exact-proxy-platform",
+    "model": "replace-with-another-model-id"
+  }
+]

@@ -1,0 +1,18 @@
+[package]
+name = "freehand-benchmark-proxy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+freellmapi = { git = "https://github.com/nglmercer/freellmapiV2", rev = "27bfb594615d3bd05b23adbaefb03ebf1344fefb" }
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[dev-dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["io-util", "net", "process"] }

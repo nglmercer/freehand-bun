@@ -4,3 +4,7 @@ session/
 freehand
 freehand-*
 *.log
+
+# Benchmark artifacts
+bench/results/
+bench/proxy-fixture/target/

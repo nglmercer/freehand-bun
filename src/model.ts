@@ -28,6 +28,7 @@ export async function singleModelAttempt(prompt: string): Promise<Digest> {
   resetIdle();
 
   let res: Response;
+  const socket = process.env.FREEHAND_API_SOCKET;
   const body = runtime.provider.buildBody(runtime.provider.inputItems(runtime.items), prompt, runtime.chatOmitStreamOptions);
   try {
     res = await fetch(runtime.provider.endpoint(), {
@@ -35,6 +36,7 @@ export async function singleModelAttempt(prompt: string): Promise<Digest> {
       headers: requestHeaders(),
       body: JSON.stringify(body),
       signal: controller.signal,
+      ...(socket ? { unix: socket } : {}),
     });
   } catch (error) {
     if (idleTimer) clearTimeout(idleTimer);

@@ -1,0 +1,11 @@
+[
+  {
+    "provider": "replace-with-exact-proxy-platform",
+    "model": "replace-with-model-id-from-v1-models",
+    "effectiveAt": "2026-01-01",
+    "source": "EXAMPLE ONLY: replace with the provider pricing source and effective date",
+    "inputPerMTok": 1.00,
+    "cachedInputPerMTok": 0.25,
+    "outputPerMTok": 4.00
+  }
+]

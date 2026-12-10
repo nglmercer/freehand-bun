@@ -17,7 +17,7 @@ bun run check
 - Do not commit session directories, transcripts, logs, binaries or credentials.
 - Preserve transcript/tool-call pairing and crash-resume behavior.
 - Treat changes to the system prompt, tool schemas or initial context as model-visible behavior changes and call them out explicitly.
-- Keep the implementation headless. UI, cloud orchestration, MCP and browser automation are currently outside the project scope.
+- Keep the production agent headless. The separate benchmark dashboard is a static report viewer; keep its dependencies out of the runtime.
 
 ## Validation before submitting changes
 
