@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import type { Rate, Settings, Target } from "./contracts";
 
 const safe = /^[A-Za-z0-9._:+/@-]{1,180}$/;
+export const isModelId = (value: string) => safe.test(value) && !["auto","default","fallback"].includes(value.toLowerCase());
+export const isProviderId = (value: string) => /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
 const rateValue = (x: unknown) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1_000_000;
 
 export function readTargets(file: string): Target[] {

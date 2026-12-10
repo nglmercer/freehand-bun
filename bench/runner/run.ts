@@ -91,7 +91,7 @@ function totals(requests: RequestObservation[]): Usage | null {
 
 async function attempt(opts: {
   rootTmp: string; runtime: string; bun: string; target: Target; task: Task; repeat: number;
-  mode: Mode; origin: "proxy" | "kilo"; url: string; key?: string; settings: Settings; rates: Rate[]; revision: string;
+  mode: Mode; origin: "proxy" | "kilo"; pinProvider: boolean; url: string; key?: string; settings: Settings; rates: Rate[]; revision: string;
 }): Promise<Attempt> {
   const d = mkdtempSync(opts.rootTmp + "/a-");
   const workspace = d + "/w", session = d + "/s", socketDir = d + "/ipc";
@@ -103,7 +103,7 @@ async function attempt(opts: {
   let stoppedRequests: RequestObservation[] | undefined;
   const controller = new AbortController();
   const gateway = startGateway({ socket: socketDir+"/api.sock", baseUrl:opts.url, key:opts.key,
-    target, mode, origin:opts.origin, maxRequests:settings.maxRequests, maxOutputTokens:settings.maxOutputTokens,
+    target, mode, origin:opts.origin, pinProvider:opts.pinProvider, maxRequests:settings.maxRequests, maxOutputTokens:settings.maxOutputTokens,
     observations, signal:controller.signal });
   try {
     prepareWorkspace(workspace, moduleSource(task.starter));
@@ -188,6 +188,7 @@ async function main() {
   const runtime = work + "/runtime";
   const bun = realpathSync(process.execPath);
   let key: string | undefined;
+  let pinProvider = false;
   let targets = mockTargets;
   let url = "";
   let mock: ReturnType<typeof startMock> | undefined;
@@ -219,15 +220,14 @@ async function main() {
       targets = readTargets(resolve(values.models));
       const res = await fetch(url+"/models", { headers:{authorization:"Bearer "+key}, redirect:"error",signal:AbortSignal.timeout(5_000) });
       if (!res.ok) throw new Error("Could not authenticate against the proxy model list");
-      const listed = (await res.json() as {data?: {id:string;owned_by?:string}[]}).data;
-      if (!Array.isArray(listed) || targets.some(t => !listed.some(x => x.id === t.model))) {
-        throw new Error("One or more requested models are missing from /v1/models");
-      }
+      const { data:listed, provider_selection } = await res.json() as {data?: {id:string;owned_by?:string}[];provider_selection?:boolean};
+      if (!Array.isArray(listed)) throw new Error("Malformed /v1/models response");
+      pinProvider = provider_selection === true;
       for (const target of targets) {
         const matches = listed.filter(x => x.id === target.model);
-        if (matches.length !== 1 || (matches[0].owned_by && matches[0].owned_by !== target.provider)) {
-          throw new Error("The model list does not identify one deployment for " + target.id + "; disable duplicate providers");
-        }
+        if (pinProvider && matches.filter(x => x.owned_by === target.provider).length === 1) continue;
+        if (!pinProvider && matches.length === 1 && matches[0].owned_by === target.provider) continue;
+        throw new Error("No unique exact deployment for " + target.id + ". Check the selected provider/model or upgrade the proxy for duplicate IDs.");
       }
     } else {
       mock = startMock();
@@ -259,7 +259,7 @@ async function main() {
     try {
       for (const job of order(targets,selected,settings.repeats)) {
         if (interrupted) throw new Error("Benchmark interrupted; completed attempts are still in attempts.jsonl");
-        const row = await attempt({...job, mode, origin, url, key, settings, rates, revision, rootTmp:work, runtime, bun});
+        const row = await attempt({...job, mode, origin, pinProvider, url, key, settings, rates, revision, rootTmp:work, runtime, bun});
         db.record(runId,row);
         appendFileSync(jsonl,JSON.stringify(row)+"\n");
         console.log(targets.find(t=>t.id===row.target.id)?.label + " | " + row.taskId + " #" + row.repeat + " | " + row.verdict);
