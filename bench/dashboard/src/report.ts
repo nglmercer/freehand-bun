@@ -33,8 +33,8 @@ export interface ModelResult {
 
 export interface Report {
   schemaVersion: 1
-  mode: 'live' | 'mock'
-  kind?: 'live' | 'mock' | 'proxy-mock'
+  mode: 'live'
+  kind?: 'live'
   suite: { id: string; version: string; tasks: Task[] }
   generatedAt: string
   harness: { revision: string }
@@ -71,7 +71,8 @@ function rate(value: unknown): value is number {
 /** Validate only the versioned public contract; allow additive exporter fields. */
 export function parseReport(value: unknown): Report {
   requireValue(record(value) && value.schemaVersion === 1, 'Expected a schema version 1 leaderboard.')
-  requireValue(value.mode === 'live' || value.mode === 'mock', 'The report mode must be live or mock.')
+  requireValue(value.mode === 'live' && (value.kind === undefined || value.kind === 'live'),
+    'Only live benchmark reports are accepted.')
   requireValue(nonblank(value.generatedAt) && Number.isFinite(Date.parse(value.generatedAt)), 'The report date is invalid.')
   requireValue(record(value.harness) && nonblank(value.harness.revision), 'The harness revision is missing.')
   requireValue(record(value.suite) && nonblank(value.suite.id) && nonblank(value.suite.version)

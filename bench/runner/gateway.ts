@@ -1,16 +1,17 @@
+import { kiloPost } from "./kilo-http";
 import type { Mode, RequestObservation, Target, Usage } from "./contracts";
 
 const nonnegative = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) >= 0;
 export function readUsage(value: any): Usage | null {
   if (!value || !nonnegative(value.prompt_tokens) || !nonnegative(value.completion_tokens)) return null;
   const cachedInput = value.prompt_tokens_details?.cached_tokens ?? value.prompt_cache_hit_tokens ?? null;
-  const cacheWrite = value.prompt_tokens_details?.cache_write_tokens ?? null;
+  const cacheWrite = value.prompt_tokens_details?.cache_write_tokens ?? value.cache_creation_input_tokens ?? null;
   if ((cachedInput !== null && !nonnegative(cachedInput)) || (cacheWrite !== null && !nonnegative(cacheWrite))
     || (cachedInput ?? 0) + (cacheWrite ?? 0) > value.prompt_tokens) return null;
   return { input: value.prompt_tokens, cachedInput, cacheWrite, output: value.completion_tokens };
 }
 
-export function inspectChunk(line: string, observation: RequestObservation, t0: number, mode: Mode) {
+export function inspectChunk(line: string, observation: RequestObservation, t0: number, mode: Mode, origin: "proxy" | "kilo" = "proxy") {
   if (!line.startsWith("data:")) return;
   let frame;
   try { frame = JSON.parse(line.slice(5).trim()); } catch { return; }
@@ -24,7 +25,7 @@ export function inspectChunk(line: string, observation: RequestObservation, t0: 
   if (!usage) return;
   // FreeLLMAPI currently emits a trailing stop frame with estimated counters.
   // Keep an upstream usage-only frame if present; don't price proxy estimates.
-  const estimate = mode !== "mock" && !(
+  const estimate = origin === "proxy" && mode !== "mock" && !(
     (Array.isArray(frame.choices) && frame.choices.length === 0) || frame.usage.source === "provider"
   );
   if (!estimate || observation.usageSource !== "provider") {
@@ -39,7 +40,7 @@ function error(status: number, message: string) {
 
 export function startGateway(opts: {
   socket: string; baseUrl: string; key?: string; target: Target; mode: Mode; maxRequests: number;
-  maxOutputTokens: number; signal: AbortSignal; observations: RequestObservation[];
+  maxOutputTokens: number; origin?: "proxy" | "kilo"; signal: AbortSignal; observations: RequestObservation[];
 }) {
   let budgetExceeded = false;
   const server = Bun.serve({
@@ -63,7 +64,8 @@ export function startGateway(opts: {
       }
       try {
         const headers = { "content-type": "application/json", ...(opts.key ? { authorization: "Bearer " + opts.key } : {}) };
-        const res = await fetch(opts.baseUrl.replace(/\/$/, "") + "/chat/completions", {
+        const endpoint = opts.baseUrl.replace(/\/$/, "") + "/chat/completions";
+        const res = opts.origin === "kilo" ? await kiloPost(endpoint,JSON.stringify(payload),opts.signal) : await fetch(endpoint, {
           method: "POST", body: JSON.stringify(payload), headers, signal: opts.signal, redirect: "error",
         });
         obs.status = res.status;
@@ -72,8 +74,9 @@ export function startGateway(opts: {
         obs.route = route === expected ? route : route ? "(unexpected route)" : null;
         const fallbacks = res.headers.get("x-fallback-attempts");
         obs.fallbackAttempts = !fallbacks ? 0 : /^\d{1,4}$/.test(fallbacks) ? Number(fallbacks) : null;
-        obs.verified = res.ok && obs.route === expected && obs.fallbackAttempts === 0;
-        if (!res.ok || !obs.verified || !res.body || !res.headers.get("content-type")?.includes("text/event-stream")) {
+        const kilo = opts.origin === "kilo";
+        obs.verified = !kilo && res.ok && obs.route === expected && obs.fallbackAttempts === 0;
+        if (!res.ok || (!kilo && !obs.verified) || !res.body || !res.headers.get("content-type")?.includes("text/event-stream")) {
           if (res.ok) obs.verified = false;
           void res.body?.cancel().catch(() => {});
           finish(); return error(res.ok ? 502 : res.status, res.ok ? "Missing or unexpected benchmark route" : "Upstream HTTP error");
@@ -82,13 +85,34 @@ export function startGateway(opts: {
         let pending = "";
         let bytes = 0;
         const reader = res.body.getReader();
+        let sawModel = false, sawProvider = false, inconsistent = false;
+        const inspect = (line: string) => {
+          inspectChunk(line, obs, t0, opts.mode, opts.origin);
+          if (!kilo || !line.startsWith("data:")) return;
+          let frame;
+          try { frame = JSON.parse(line.slice(5).trim()); } catch { return; }
+          if (!frame || typeof frame !== "object") return;
+          if (typeof frame.model === "string") {
+            sawModel = true;
+            if (frame.model !== opts.target.model) inconsistent = true;
+          }
+          if (typeof frame.provider === "string") {
+            sawProvider = true;
+            if (frame.provider.toLowerCase() !== opts.target.provider.toLowerCase()) inconsistent = true;
+          }
+          // Anonymous calls cannot be billed; an observed nonzero charge makes
+          // the advertised free offer unverifiable for this report.
+          if (typeof frame.usage?.cost === "number" && frame.usage.cost !== 0) inconsistent = true;
+          obs.verified = sawModel && sawProvider && !inconsistent && obs.fallbackAttempts === 0;
+          obs.route = obs.verified ? expected : inconsistent ? "(unexpected route)" : null;
+        };
         const body = new ReadableStream<Uint8Array>({
           async pull(controller) {
             try {
               const chunk = await reader.read();
               if (chunk.done) {
                 pending += decoder.decode();
-                if (pending) inspectChunk(pending, obs, t0, opts.mode);
+                if (pending) inspect(pending);
                 finish(); controller.close(); return;
               }
               bytes += chunk.value.byteLength;
@@ -96,7 +120,8 @@ export function startGateway(opts: {
               pending += decoder.decode(chunk.value, { stream:true });
               const lines = pending.split("\n");
               pending = lines.pop()!;
-              for (const line of lines) inspectChunk(line, obs, t0, opts.mode);
+              for (const line of lines) inspect(line);
+              if (inconsistent) throw new Error("Unexpected upstream identity or pricing");
               controller.enqueue(chunk.value);
             } catch {
               obs.streamError = true; finish();

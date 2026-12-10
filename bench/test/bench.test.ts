@@ -63,12 +63,13 @@ test("calculates cost over failed attempts and excludes incomplete models from r
     durationMs:1000, estimatedCostUsd:0.01, usage:{input:1,cachedInput:0,cacheWrite:0,output:2},
     requests:[] } as unknown as Attempt;
   const summary = (rows: Attempt[]) => leaderboard({
-    kind:"live",rows,targets:[target],tasks:tasks.slice(0,1),settings:bounds({}),revision:"abc",suiteId,suiteVersion,taskDigest:"123",
+    kind:"live",rows,targets:[target],tasks:tasks.slice(0,1),settings:bounds({repeats:"2"}),revision:"abc",suiteId,suiteVersion,taskDigest:"123",
   }).models[0];
-  const models = summary([row,{...row,verdict:"timeout",durationMs:3000,estimatedCostUsd:0.03}]);
+  const models = summary([row,{...row,verdict:"timeout",repeat:2,durationMs:3000,estimatedCostUsd:0.03}]);
   expect(models).toMatchObject({ranked:true,passRate:.5,medianMs:2000,p90Ms:2800,
     costPerAttemptUsd:.02,costPerSolvedUsd:.04,timeoutCount:1});
-  expect(summary([row,{...row,estimatedCostUsd:null}]).costPerAttemptUsd).toBeNull();
+  expect(summary([row]).ranked).toBe(false);
+  expect(summary([row,{...row,repeat:2,estimatedCostUsd:null}]).costPerAttemptUsd).toBeNull();
   expect(summary([row,{...row,ranked:false,verdict:"unverified"}])).toMatchObject({ranked:false,excluded:1});
   expect(percentile([],0.9)).toBeNull();
 });

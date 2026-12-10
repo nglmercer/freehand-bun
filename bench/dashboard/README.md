@@ -8,14 +8,15 @@ npm ci
 npm run dev
 ```
 
-The built-in demo uses invented model names and numbers. Click **Import JSON**
-to load the benchmark runner’s `leaderboard.json` locally in the browser.
-There is no upload, backend, token or account.
+Click **Import JSON** to open a `leaderboard.json` from a live benchmark run.
+The file stays in your browser. There is no upload, backend, token or account.
+The dashboard does not display mock or proxy-mock reports and shows an empty
+state until there are real attempts.
 
 To serve one report by default, copy that export to
 `public/leaderboard.json` **before** building. The dashboard fetches it from
-the same directory as the app and falls back to the demo when it is absent.
-Only bundle a report you intend visitors to see; the exported JSON becomes a
+the same directory as the app. Only bundle a live report you intend visitors
+to see; the exported JSON becomes a
 public file on the static host. Local and published data use the same schema.
 
 ```sh
@@ -37,7 +38,7 @@ npm run build
 npm test
 ```
 
-The Chromium tests cover the static export and demo paths, filtering, sorting,
+The Chromium tests cover the static export and empty state, filtering, sorting,
 client-side import, invalid data, desktop and mobile layout and axe checks.
 Desktop and mobile screenshots are written to the accessibility test’s
 directory in `test-results/`.

@@ -218,7 +218,8 @@ MIT. See [LICENSE](LICENSE).
 
 ## Model benchmark
 
-Run the offline comparison with `bun run bench -- --mode mock`, then import
-`leaderboard.json` into the separate Vue/Vite dashboard. The runner can also
-compare real models through FreeLLMAPI. See the [benchmark guide](bench/README.md)
-for isolation requirements, scoring, and the JSON export.
+Compare real coding models through the anonymous Kilo preset or your own
+FreeLLMAPI instance. Benchmark runs are stored in SQLite with Drizzle and can
+be exported as JSON for the separate Vue/Vite dashboard, which starts empty.
+See the [benchmark guide](bench/README.md) for a two-model run, isolation
+requirements, and scoring.

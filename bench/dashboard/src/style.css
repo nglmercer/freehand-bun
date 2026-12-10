@@ -43,12 +43,13 @@ a:focus-visible, button:focus-visible, select:focus-visible, [tabindex="0"]:focu
 .brand > span:last-child { color: var(--muted); font-weight: 560; }
 .brand-mark { display: inline-grid; place-items: center; margin-right: 5px; width: 32px; height: 32px; color: #edf7f0; background: #204e3d; border-radius: 6px; }
 .top-actions { display: flex; align-items: center; gap: 12px; }
-.import-button, .text-button {
+.import-button {
   display: inline-flex; align-items: center; gap: 7px; min-height: 42px; padding: .48rem .8rem;
   border: 1px solid var(--line); border-radius: 5px; background: var(--surface); font-size: .85rem; font-weight: 650; white-space: nowrap;
 }
-.import-button:hover, .text-button:hover { background: var(--soft); }
-.text-button { border-color: transparent; background: transparent; color: var(--dim); }
+.import-button:hover { background: var(--soft); }
+.import-button--primary { background: #204e3d; color: #fff; border-color: #204e3d; }
+.import-button--primary:hover { background: #163a2c; }
 
 .main { padding: 64px 0 48px; }
 .hero { display: flex; justify-content: space-between; align-items: end; gap: 30px; }
@@ -69,18 +70,23 @@ a:focus-visible, button:focus-visible, select:focus-visible, [tabindex="0"]:focu
 
 .report-strip {
   display: flex; align-items: center; gap: 12px; margin-top: 30px; padding: .65rem .8rem;
-  border: 1px solid #e5ddc4; border-radius: 5px; background: #f5efdf; color: #654d1d; font-size: .76rem;
+  border: 1px solid #cfdfd2; border-radius: 5px; background: #eaf2eb; color: #2d5944; font-size: .76rem;
 }
-.report-strip--live { background: #eaf2eb; color: #2d5944; border-color: #cfdfd2; }
 .report-strip p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mode-badge {
   display: inline-flex; align-items: center; gap: 6px; flex: none; padding: .22rem .52rem;
-  background: #eee1be; border: 1px solid #ddcd9e; border-radius: 4px; color: #5b4315;
+  background: #d9eadb; border: 1px solid #bdd7c4; border-radius: 4px; color: #254e38;
   font-size: .71rem; font-weight: 700; line-height: 1.35;
 }
-.report-strip--live .mode-badge { background: #d9eadb; color: #254e38; border-color: #bdd7c4; }
 .mode-badge span { width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
 .report-date { overflow-wrap: anywhere; text-align: right; }
+.empty-state {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 17px;
+  margin-top: 32px; padding: 23px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
+}
+.empty-icon { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid #d9e5dc; border-radius: 5px; background: #eaf2eb; color: #204e3d; }
+.empty-copy h2 { margin-bottom: 4px; font-size: 1.12rem; letter-spacing: -.02em; }
+.empty-copy p { color: var(--dim); font-size: .9rem; }
 .notice { margin-top: 12px; border-left: 3px solid #a23a38; padding: .55rem .75rem; background: #f8e9e7; color: #7b2827; font-size: .9rem; overflow-wrap: anywhere; }
 
 .comparison { margin-top: 40px; }
@@ -178,11 +184,13 @@ tbody tr + tr, tbody { border-top: 1px solid #e7ebe5; }
   .brand { font-size: .91rem; gap: 4px; }
   .brand-mark { width: 28px; height: 28px; margin-right: 3px; }
   .brand-mark svg { width: 19px; height: 19px; }
-  .text-button, .import-button { padding-inline: .42rem; min-height: 44px; font-size: .76rem; }
+  .import-button { padding-inline: .42rem; min-height: 44px; font-size: .76rem; }
   .main { padding-top: 37px; }
   .hero { display: grid; gap: 22px; align-items: start; }
   .hero h1 { margin-block: 10px; }
   .hero-copy > p { font-size: .91rem; }
+  .empty-state { grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 12px; row-gap: 15px; margin-top: 24px; padding: 15px; }
+  .empty-state button { grid-column: 2; justify-self: start; }
   .totals { width: min(100%, 295px); }
   .report-strip { gap: 7px; margin-top: 22px; align-items: start; }
   .report-date { width: 100%; margin: 0; padding: 0 2px; text-align: left; }
@@ -204,7 +212,7 @@ tbody tr + tr, tbody { border-top: 1px solid #e7ebe5; }
   .brand { font-size: .9rem; }
   .brand-mark { width: 25px; height: 25px; margin-right: 2px; }
   .brand-mark svg { width: 17px; height: 17px; }
-  .text-button, .import-button { font-size: .73rem; }
+  .import-button { font-size: .73rem; }
   .import-button svg { display: none; }
   .results .section-heading { align-items: start; flex-direction: column; }
 }

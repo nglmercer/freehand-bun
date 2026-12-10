@@ -18,7 +18,7 @@ export type RequestObservation = {
 };
 export type Verdict = "pass" | "fail" | "timeout" | "agent-error" | "unverified" | "infra-error";
 export type Attempt = {
-  schemaVersion: 1; mode: Mode; suiteVersion: string; harnessRevision: string; target: Target;
+  schemaVersion: 1; mode: Mode; transport?: "kilo-free" | "freellmapi" | "local-mock"; suiteVersion: string; harnessRevision: string; target: Target;
   taskId: string; repeat: number; startedAt: string; durationMs: number; verifierMs: number | null;
   verdict: Verdict; ranked: boolean; checksPassed: number; checksTotal: number; exitCode: number | null;
   requests: RequestObservation[]; usage: Usage | null; estimatedCostUsd: number | null;

@@ -3,12 +3,13 @@ import AxeBuilder from '@axe-core/playwright'
 import { readFileSync } from 'node:fs'
 import type { Report } from '../src/report'
 
-const fixture: Report = JSON.parse(readFileSync(new URL('../src/demo.json', import.meta.url), 'utf8'))
+// These invented outcomes are for browser tests only; Vite never imports this file.
+const fixture: Report = JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url), 'utf8'))
 
 const officialReport = {
   ...fixture,
-  mode: 'live',
-  kind: 'live',
+  mode: 'live' as const,
+  kind: 'live' as const,
   harness: { revision: 'example-live-revision' },
   models: fixture.models.map((row) => ({
     ...row,
@@ -19,11 +20,13 @@ const officialReport = {
   })),
 }
 
-test('renders clearly labeled demo charts and filters by task and model', async ({ page }) => {
+test('renders live-format charts and filters by task and model', async ({ page }) => {
+  await page.route('**/leaderboard.json', (route) => route.fulfill({ json: officialReport }))
   await page.goto('/')
-  await expect(page.getByText('No models were measured.', { exact: false })).toBeVisible()
+  await expect(page.getByText('Live results', { exact: true })).toBeVisible()
   await expect(page.getByRole('figure', { name: 'Success rate' })).toContainText('88.9%')
-  await expect(page.getByRole('figure', { name: 'Cost per attempt' })).toContainText('Not reported')
+  await expect(page.getByRole('figure', { name: 'Cost per attempt' })).toContainText('$0.025')
+  await expect(page.getByRole('region', { name: 'Model results table' })).toContainText('Not reported')
   const table = page.getByRole('region', { name: 'Model results table' })
   await page.getByLabel('Sort by').selectOption('speed')
   await expect(table.locator('tbody tr').first()).toContainText('Flint')
@@ -49,13 +52,24 @@ test('loads a static export and excludes unranked rows from the live charts', as
   await expect(page.getByText('No comparable models in this view.').first()).toBeVisible()
 })
 
-test('imports JSON in the browser without uploading it, rejects invalid data and restores demo', async ({ page }) => {
+test('identifies a single-task run as a smoke test', async ({ page }) => {
+  await page.route('**/leaderboard.json', (route) => route.fulfill({ json: {
+    ...officialReport,
+    suite: { ...officialReport.suite, tasks: officialReport.suite.tasks.slice(0, 1) },
+    models: officialReport.models.map((model) => ({ ...model, byTask: model.byTask.slice(0, 1) })),
+  } }))
+  await page.goto('/')
+  await expect(page.getByRole('status')).toContainText('Smoke test · 1 task')
+})
+
+test('imports JSON without uploading and never replaces live results with invalid or mock data', async ({ page }) => {
+  await page.route('**/leaderboard.json', (route) => route.fulfill({ status: 404 }))
   const failures: string[] = []
   const writes: string[] = []
   page.on('pageerror', (error) => failures.push(error.message))
   page.on('request', (request) => { if (request.method() !== 'GET') writes.push(request.url()) })
   await page.goto('/')
-  await expect(page.getByText('No models were measured.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'No results yet' })).toBeVisible()
   const chooseFile = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Import JSON' }).click()
   await (await chooseFile).setFiles({
@@ -69,26 +83,61 @@ test('imports JSON in the browser without uploading it, rejects invalid data and
   })
   await expect(page.getByRole('alert')).toContainText('Expected a schema version 1 leaderboard.')
   await expect(page.getByText('Live results', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Use sample' }).click()
-  await expect(page.getByRole('alert')).toHaveCount(0)
-  await expect(page.getByText('Demo data', { exact: true })).toBeVisible()
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'mock.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...officialReport, mode: 'mock' })),
+  })
+  await expect(page.getByRole('alert')).toContainText('Only live benchmark reports are accepted.')
+  await expect(page.getByRole('region', { name: 'Model results table' })).toContainText('Cedar Live')
   expect(failures).toEqual([])
   expect(writes).toEqual([])
 })
 
-test('passes accessibility checks and fits a narrow viewport without page overflow', async ({ page }, info) => {
+test('mock exports and live reports with zero attempts show no model charts', async ({ page }) => {
+  await page.route('**/leaderboard.json', (route) => route.fulfill({ json: { ...officialReport, mode: 'mock' } }))
   await page.goto('/')
-  await expect(page.getByText('No models were measured.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('Only live benchmark reports are accepted.')
+  await expect(page.getByRole('heading', { name: 'No results yet' })).toBeVisible()
+  await expect(page.getByRole('figure')).toHaveCount(0)
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'empty-live.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      ...officialReport,
+      models: officialReport.models.map((m) => ({ ...m, passed: 0, attempts: 0, excluded: 0 })),
+    })),
+  })
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByText('This report contains no verified model results.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('figure')).toHaveCount(0)
+})
+
+test('empty state is accessible and fits desktop and mobile', async ({ page }, info) => {
+  await page.route('**/leaderboard.json', (route) => route.fulfill({ status: 404 }))
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'No results yet' })).toBeVisible()
   await page.setViewportSize({ width: 1440, height: 1010 })
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([])
   await page.screenshot({ path: info.outputPath('desktop.png'), fullPage: true })
   await page.setViewportSize({ width: 375, height: 844 })
   const size = await page.evaluate(() => ({ available: innerWidth, width: document.documentElement.scrollWidth }))
   expect(size.width).toBe(size.available)
+  await expect(page.getByRole('button', { name: 'Import JSON' })).toBeVisible()
+  await expect(page.getByRole('figure')).toHaveCount(0)
+  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([])
+  await page.screenshot({ path: info.outputPath('mobile.png'), fullPage: true })
+})
+
+test('live charts remain accessible at narrow viewports', async ({ page }) => {
+  await page.route('**/leaderboard.json', (route) => route.fulfill({ json: officialReport }))
+  await page.goto('/')
+  await expect(page.getByText('Live results', { exact: true })).toBeVisible()
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([])
+  }
   const charts = await page.getByRole('figure').all()
   const first = await charts[0]!.boundingBox()
   const second = await charts[1]!.boundingBox()
   expect(second!.y).toBeGreaterThanOrEqual(first!.y + first!.height)
-  expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([])
-  await page.screenshot({ path: info.outputPath('mobile.png'), fullPage: true })
 })

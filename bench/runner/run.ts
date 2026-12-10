@@ -1,3 +1,4 @@
+import { benchmarkDb, defaultDatabase } from "../db/store";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,6 +7,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import type { Attempt, Mode, Rate, RequestObservation, Settings, Target, Task, Usage, Verdict } from "./contracts";
 import { baseUrl, bounds, matchingRate, readRates, readTargets } from "./config";
 import { proxyFixture } from "./fixture";
+import { kiloCatalog, kiloFreeBase, kiloFreeRates, kiloTargets } from "./kilo";
 import { startGateway } from "./gateway";
 import { mockTargets, startMock } from "./mock";
 import { agentEntry, jailBun, prepareWorkspace, runChild, sandbox } from "./sandbox";
@@ -16,6 +18,7 @@ const root = resolve(import.meta.dir, "../..");
 const driver = resolve(import.meta.dir, "verify.mjs");
 const help = [
   "bun run bench -- --mode mock|proxy-mock|live [options]",
+  "  --db PATH          SQLite database (default: bench/results/benchmark.sqlite)",
   "  --out DIR           New directory for leaderboard.json and attempts.jsonl",
   "  --tasks IDS         Optional comma-separated subset (default: all 12)",
   "  --repeats N         Attempts per task × model (default: 3)",
@@ -24,14 +27,15 @@ const help = [
   "  --max-requests N    Network calls per attempt (default: 16)",
   "  --max-output-tokens N  Per-call output cap (default: 2048)",
   "Live only: --allow-live --base-url URL --models FILE [--rates FILE]",
-  "Credentials: FREELLMAPI_API_KEY (used by the host gateway, not by the agent).",
+  "  or: --mode live --allow-live --kilo-free [--models FILE]",
+  "Credentials (proxy only): FREELLMAPI_API_KEY (used by the host gateway, not by the agent).",
 ].join("\n");
 
 const { values } = parseArgs({ args: process.argv.slice(2).filter((x,i) => !(i===0 && x==="--")), options: {
-  mode:{type:"string"}, out:{type:"string"}, tasks:{type:"string"}, repeats:{type:"string"},
+  mode:{type:"string"}, out:{type:"string"}, db:{type:"string"}, tasks:{type:"string"}, repeats:{type:"string"},
   "timeout-ms":{type:"string"}, "max-turns":{type:"string"}, "max-requests":{type:"string"},
   "max-output-tokens":{type:"string"}, "allow-live":{type:"boolean"}, "base-url":{type:"string"},
-  models:{type:"string"}, rates:{type:"string"}, help:{type:"boolean"},
+  "kilo-free":{type:"boolean"}, models:{type:"string"}, rates:{type:"string"}, help:{type:"boolean"},
 } });
 
 function harnessRevision() {
@@ -77,7 +81,7 @@ function totals(requests: RequestObservation[]): Usage | null {
 
 async function attempt(opts: {
   rootTmp: string; runtime: string; bun: string; target: Target; task: Task; repeat: number;
-  mode: Mode; url: string; key?: string; settings: Settings; rates: Rate[]; revision: string;
+  mode: Mode; origin: "proxy" | "kilo"; url: string; key?: string; settings: Settings; rates: Rate[]; revision: string;
 }): Promise<Attempt> {
   const d = mkdtempSync(opts.rootTmp + "/a-");
   const workspace = d + "/w", session = d + "/s", socketDir = d + "/ipc";
@@ -88,7 +92,7 @@ async function attempt(opts: {
   const requests: RequestObservation[] = [];
   const controller = new AbortController();
   const gateway = startGateway({ socket: socketDir+"/api.sock", baseUrl:opts.url, key:opts.key,
-    target, mode, maxRequests:settings.maxRequests, maxOutputTokens:settings.maxOutputTokens,
+    target, mode, origin:opts.origin, maxRequests:settings.maxRequests, maxOutputTokens:settings.maxOutputTokens,
     observations:requests, signal:controller.signal });
   try {
     prepareWorkspace(workspace, moduleSource(task.starter));
@@ -103,7 +107,7 @@ async function attempt(opts: {
       workdir:"/workspace", shell_environment_policy:{inherit:"core"}, terminal_max_sessions:1,
       bash_timeout_s:10, terminal_no_change_timeout_s:10, terminal_max_output_bytes:250_000,
       max_turns:settings.maxTurns, max_output_tokens:settings.maxOutputTokens,
-      request_max_retries:0, stream_max_retries:0, stream_idle_timeout_ms:Math.min(settings.timeoutMs,30_000),
+      request_max_retries:0, stream_max_retries:0, stream_idle_timeout_ms:Math.min(settings.timeoutMs,opts.origin === "kilo" ? 90_000 : 30_000),
       condenser_enabled:false,
     }));
     const result = await runChild(sandbox([jailBun,agentEntry,"--jsonl","--no-context"], {
@@ -128,7 +132,7 @@ async function attempt(opts: {
     const usage = totals(requests);
     const rate = matchingRate(opts.rates,target,startedAt);
     return {
-      schemaVersion:1, mode, suiteVersion, harnessRevision:opts.revision, target, taskId:task.id,
+      schemaVersion:1, mode, suiteVersion, harnessRevision:opts.revision, transport:opts.origin === "kilo" ? "kilo-free" : mode === "mock" ? "local-mock" : "freellmapi", target, taskId:task.id,
       repeat:opts.repeat, startedAt, durationMs:result.durationMs, verifierMs:verifier?.ms ?? null,
       verdict, ranked, checksPassed, checksTotal:task.checks.length, exitCode:result.code, requests,
       usage, estimatedCostUsd: usage && rate ? estimateCost(usage,rate) : null,
@@ -160,6 +164,9 @@ async function main() {
   let targets = mockTargets;
   let url = "";
   let mock: ReturnType<typeof startMock> | undefined;
+  let db: ReturnType<typeof benchmarkDb> | undefined;
+  let runId: string | undefined;
+  let completed = false;
   let stopFixture: (() => Promise<void>) | undefined;
   try {
     if (process.platform !== "linux" || !Bun.which("bwrap") || !Bun.which("prlimit")) {
@@ -167,7 +174,16 @@ async function main() {
     }
     const probe = await runChild(sandbox([jailBun,"-e","console.log('isolated')"], { bun, workspace:work }), 3_000,undefined,undefined,true);
     if (probe.code !== 0 || probe.stdout.trim() !== "isolated") throw new Error("Bubblewrap isolation is unavailable; no unsandboxed fallback.");
-    if (mode === "live") {
+    const origin = values["kilo-free"] ? "kilo" : "proxy";
+    if (origin === "kilo" && (mode !== "live" || !values["allow-live"] || values["base-url"] || values.rates)) {
+      throw new Error("--kilo-free requires --mode live --allow-live and does not accept --base-url or --rates");
+    }
+    if (origin === "kilo") {
+      if (!Bun.which("curl")) throw new Error("Anonymous Kilo transport requires curl");
+      url = kiloFreeBase;
+      targets = values.models ? readTargets(resolve(values.models)) : kiloTargets;
+      await kiloCatalog(targets);
+    } else if (mode === "live") {
       if (!values["allow-live"] || !values["base-url"] || !values.models || !process.env.FREELLMAPI_API_KEY) {
         throw new Error("Live mode requires --allow-live, --base-url, --models and FREELLMAPI_API_KEY");
       }
@@ -194,7 +210,7 @@ async function main() {
         url = fixture.baseUrl; key = fixture.key; targets = fixture.targets; stopFixture = fixture.stop;
       }
     }
-    const rates = values.rates ? readRates(resolve(values.rates)) : mode === "mock" ? mockTargets.map((t,i) => ({
+    const rates = origin === "kilo" ? kiloFreeRates(targets) : values.rates ? readRates(resolve(values.rates)) : mode === "mock" ? mockTargets.map((t,i) => ({
       provider: t.provider, model:t.model, source:"Synthetic demo, not billed", effectiveAt:"2000-01-01",
       inputPerMTok:.9+i*1.5, cachedInputPerMTok:.15+i*.3, outputPerMTok:3+i*2.5,
     })) : [];
@@ -204,27 +220,34 @@ async function main() {
     chmodSync(runtime + "/bun",0o755);
     const build = await Bun.build({ entrypoints:[root+"/src/agent.ts"], target:"bun", outdir:runtime });
     if (!build.success) throw new Error("Could not bundle the FreeHand harness");
+    db = benchmarkDb(values.db === ":memory:" ? ":memory:" : resolve(values.db ?? defaultDatabase));
+    runId = db.start(mode);
     mkdirSync(out, {recursive:true,mode:0o700});
     const jsonl = out + "/attempts.jsonl";
     writeFileSync(jsonl,"",{mode:0o600});
-    const rows: Attempt[] = [];
+
     let interrupted = false;
     const markInterrupted = () => { interrupted = true; };
     process.on("SIGINT",markInterrupted); process.on("SIGTERM",markInterrupted);
     try {
       for (const job of order(targets,selected,settings.repeats)) {
         if (interrupted) throw new Error("Benchmark interrupted; completed attempts are still in attempts.jsonl");
-        const row = await attempt({...job, mode, url, key, settings, rates, revision, rootTmp:work, runtime, bun});
-        rows.push(row);
+        const row = await attempt({...job, mode, origin, url, key, settings, rates, revision, rootTmp:work, runtime, bun});
+        db.record(runId,row);
         appendFileSync(jsonl,JSON.stringify(row)+"\n");
         console.log(targets.find(t=>t.id===row.target.id)?.label + " | " + row.taskId + " #" + row.repeat + " | " + row.verdict);
       }
     } finally { process.off("SIGINT",markInterrupted); process.off("SIGTERM",markInterrupted); }
-    const summary = leaderboard({ kind:mode, rows, tasks:selected, targets, settings, revision, suiteId, suiteVersion, taskDigest:digest });
+    const summary = { ...leaderboard({ kind:mode, rows:db.readAttempts(runId), tasks:selected, targets, settings,
+      revision, suiteId, suiteVersion, taskDigest:digest }), runId };
+    db.end(runId,summary);
+    completed = true;
     writeFileSync(out+"/leaderboard.tmp",JSON.stringify(summary,null,2)+"\n");
     renameSync(out+"/leaderboard.tmp",out+"/leaderboard.json");
     console.log("Wrote " + out + "/leaderboard.json and attempts.jsonl");
   } finally {
+    if (db && runId && !completed) db.end(runId);
+    db?.close();
     await stopFixture?.();
     await mock?.stop(true);
     rmSync(work,{recursive:true,force:true});

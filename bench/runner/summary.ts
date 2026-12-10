@@ -1,6 +1,8 @@
 import type { Attempt, Rate, Settings, Task, Target, Usage } from "./contracts";
 
 export function estimateCost(usage: Usage, rate: Rate): number | null {
+  if (rate.inputPerMTok === 0 && rate.outputPerMTok === 0
+    && rate.cachedInputPerMTok === 0 && rate.cacheWritePerMTok === 0) return 0;
   if (rate.cachePolicy === "uncached-list") {
     return (usage.input * rate.inputPerMTok + usage.output * rate.outputPerMTok) / 1_000_000;
   }
@@ -21,14 +23,17 @@ export function percentile(nums: number[], p: number): number | null {
   return Math.round(sorted[Math.floor(i)] + (sorted[Math.ceil(i)] - sorted[Math.floor(i)]) * (i % 1));
 }
 
-function summarize(target: Target, tasks: Task[], rows: Attempt[]) {
+function summarize(target: Target, tasks: Task[], rows: Attempt[], repeats: number) {
   const accepted = rows.filter(x => x.ranked);
   const passed = accepted.filter(x => x.verdict === "pass").length;
   const withCost = accepted.filter(x => x.estimatedCostUsd !== null);
   // Do not compare costs across unequal/missing subsets.
   const sum = accepted.length && withCost.length === accepted.length
     ? withCost.reduce((sum, x) => sum + x.estimatedCostUsd!, 0) : null;
-  const ranked = rows.length > 0 && accepted.length === rows.length;
+  const coverage = new Set(accepted.map(a => a.taskId + ":" + a.repeat));
+  const ranked = tasks.length > 0 && accepted.length === rows.length
+    && coverage.size === tasks.length * repeats
+    && tasks.every(t => Array.from({length:repeats},(_,i) => coverage.has(t.id + ":" + (i+1))).every(Boolean));
   return {
     ...target, ranked, passed, attempts: accepted.length, excluded: rows.length - accepted.length,
     passRate: accepted.length ? passed / accepted.length : null,
@@ -58,7 +63,7 @@ export function leaderboard(params: {
   revision: string; suiteId: string; suiteVersion: string; taskDigest: string;
 }) {
   const p = params;
-  const models = p.targets.map(t => summarize(t, p.tasks, p.rows.filter(x => x.target.id === t.id)))
+  const models = p.targets.map(t => summarize(t, p.tasks, p.rows.filter(x => x.target.id === t.id),p.settings.repeats))
     .sort((a, b) => Number(b.ranked) - Number(a.ranked) || (b.passRate ?? -1) - (a.passRate ?? -1)
       || (a.medianMs ?? Infinity) - (b.medianMs ?? Infinity) || a.id.localeCompare(b.id));
   return {

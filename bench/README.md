@@ -3,25 +3,42 @@
 Compare model deployments through the same FreeHand coding harness. This is not a
 comparison of JavaScript runtimes or a clone of the Artificial Analysis index.
 
-## Try the offline demo
+## First run: real free models, no account
 
-The runner needs Bun 1.4+, Git, and Linux with bubblewrap (`bwrap`, including
-unprivileged user and network namespaces) and `prlimit` (util-linux). It fails
-closed if isolation is unavailable. The dashboard can run on any Vite-supported
-OS. No provider account is required for either mock mode.
+The benchmark needs Bun 1.4+, Git, curl, and Linux with bubblewrap (including
+unprivileged user and network namespaces) and `prlimit` (util-linux).
+It fails closed without isolation. The Vue dashboard works on any
+Vite-supported OS and **starts empty** until a live report is available.
 
 ```sh
 bun install --frozen-lockfile
-bun run bench -- --mode mock --out bench/results/demo
+bun run bench -- --mode live --allow-live --kilo-free \
+  --tasks stable-unique --repeats 1 --timeout-ms 150000
 npm ci --prefix bench/dashboard
-npm run dev --prefix bench/dashboard
+npm run build --prefix bench/dashboard
+bun run bench:serve
 ```
 
-Open the Vite URL and import `bench/results/demo/leaderboard.json`. For a static
-deployment, copy that file to `bench/dashboard/public/leaderboard.json` **before**
-running `npm run build --prefix bench/dashboard`; serve `bench/dashboard/dist`.
-Without an export, the dashboard displays labeled synthetic data. It never talks
-to FreeHand or the proxy, and importing a report makes no network request.
+`--kilo-free` rechecks [Kilo's live catalog](https://ai-gateway.kilo.ai/api/v1/models)
+before inference, sends no API key, and rejects model aliases, unlisted or
+paid offers, or targets without tool support. The two default targets are
+Muse Ember 1.1 (Meta) and Nemotron 3.5 Super VL (Nvidia). Availability can
+change. To select other offers, pass `--models` with explicit `:free` model IDs
+and their serving providers. Only responses with matching stream model/provider
+identity are ranked. View the [anonymous access rules](https://kilo.ai/docs/gateway/authentication)
+before running; use public task fixtures, not confidential code.
+
+OpenCode's free chat models are [restricted to its own client](https://opencode.ai/docs/zen/).
+[Cline's API](https://github.com/cline/cline/blob/main/docs/api/authentication.mdx)
+requires a token, including for free offers. Neither is used by the
+anonymous benchmark preset.
+
+Open `http://127.0.0.1:4173`. The loopback-only Bun server reads the latest
+exportable live report directly from SQLite. No report yields a 404 JSON endpoint
+and the Vue app shows an empty state. Or import a live `leaderboard.json` locally. For static hosting, use `bun run bench:db -- export --out bench/dashboard/public/leaderboard.json` before
+`npm run build --prefix bench/dashboard` and serve `bench/dashboard/dist`.
+If there is no live report, the site shows no charts or invented scores.
+The site never talks to the proxy, and file import makes no network request.
 
 ## Test the real proxy, without real inference
 
@@ -34,10 +51,10 @@ FREEHAND_PROXY_FIXTURE="$PWD/bench/proxy-fixture/target/debug/freehand-benchmark
 This starts a pinned [Rust test fixture](proxy-fixture/README.md) with a
 disposable SQLite database. It creates a temporary inference key, uses a local
 scripted upstream, and confirms the real proxy serves authenticated SSE and
-tool calls through the runner. The export stays labeled as a demo. The fixture
+tool calls through the runner. These exports are test-only; the dashboard refuses them. The fixture
 does not add native dependencies to the normal FreeHand binary or dashboard.
 
-## Rank real model deployments
+## Rank deployments through your FreeLLMAPI instance
 
 1. Configure [FreeLLMAPI](https://github.com/nglmercer/freellmapiV2) with one
    enabled deployment per requested model ID. Use models with verified tool
@@ -60,7 +77,10 @@ bun run bench -- --mode live --allow-live \
   --tasks stable-unique --repeats 1 --out bench/results/live-smoke
 ```
 
-For comparable scores, rerun with all 12 tasks and the default three repeats.
+A smoke run is not a general model ranking. For broader scores, rerun under
+the same settings and cover the full suite. For anonymous Kilo, mind its
+documented 200 requests per hour per IP: 2 models × 12 tasks × 3 repeats can
+use up to 1,152 requests at the default cap. Keep early runs small.
 The runner records the harness commit, suite version/digest and budgets.
 It runs serially and rotates model ordering across the task/repeat matrix.
 Default budgets: 90 seconds, 12 turns, 16 inference requests, and 2,048 output
@@ -78,7 +98,8 @@ provider-side reasoning and temperature settings fixed and record the deployment
   matrix. They are not silently counted as passes or model failures.
 - **Routing** requires every successful chat response to match
   `x-routed-via: <provider>/<model>` and show no `x-fallback-attempts`.
-  Requests are sent with explicit model IDs. Never rank data based only on the
+  For Kilo direct, identity comes from the model and serving provider reported
+  in SSE. Requests are sent with explicit model IDs. Never rank data based only on the
   requested model or the display name.
 - **Time** uses wall-clock median and p90 from agent start to exit, tool calls
   included. Verification time is separate. First-output latency begins at each
@@ -92,7 +113,8 @@ provider-side reasoning and temperature settings fixed and record the deployment
   Missing counts or rates produce
   `null`; aggregation never fills missing cost with zeros. Cost per solved task
   divides the total across successful and failed scored attempts by the number
-  solved. These are estimates, not billing records. Demo prices are synthetic.
+  solved. These are estimates, not billing records. In the anonymous Kilo
+  preset, verified free-offer rates are zero; missing usage remains unknown.
 - **Isolation**: Agent processes execute in a fresh filesystem/PID/network
   namespace with a single allowlisted HTTP relay over a Unix socket. No host
   home, checkout, environment credentials, or hidden test data is mounted into
@@ -100,6 +122,12 @@ provider-side reasoning and temperature settings fixed and record the deployment
   and response limits. Evaluate only coding fixtures you intend to send to the
   configured provider. Bubblewrap is not a substitute for a dedicated disposable
   runner when executing fully untrusted workloads at scale.
+- **Storage**: [Drizzle ORM](https://orm.drizzle.team/docs/get-started/bun-sqlite-new)
+  on `bun:sqlite` saves run status and every attempt, then stores the generated
+  report. Default: `bench/results/benchmark.sqlite`; override with `--db PATH`.
+  `bun run bench:db -- list` shows history. `bench:db -- export --run <id>`
+  re-exports a chosen measured run; no ID selects the most recent exportable
+  live run. Test and interrupted runs cannot be published with this command.
 - **Outputs**: `attempts.jsonl` has one schema-versioned record per attempt
   with verdict, per-request measurements, token attribution, and cost.
   `leaderboard.json` contains only the aggregated report and metadata. Both omit

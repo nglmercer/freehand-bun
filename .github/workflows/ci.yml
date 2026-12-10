@@ -39,6 +39,8 @@ jobs:
           cache: npm
           cache-dependency-path: bench/dashboard/package-lock.json
 
+      - run: bun install --frozen-lockfile
+
       - name: Install isolated runner dependencies
         run: |
           sudo apt-get update
